@@ -13,6 +13,7 @@ import { SettingsPage } from "@/features/settings/SettingsPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
+import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -193,6 +194,7 @@ export function App() {
   }, []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
 
@@ -940,6 +942,7 @@ export function App() {
     onCommandPalette: handleOpenPalette,
     onToggleLogs: handleToggleLogs,
     onToggleSidebar: handleToggleSidebar,
+    onHelpKey: () => setShortcutsOpen(true),
   });
 
   const activeProject =
@@ -1293,6 +1296,8 @@ export function App() {
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
       />
+
+      <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <SetupWizard
         key={wizardStep}
