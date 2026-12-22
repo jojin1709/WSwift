@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::commands::wsl::{convert_windows_path_for_wsl, WslState};
 use crate::models::{AppError, CreateProjectRequest, Project, ProjectFileEntry, ProjectKind};
 use crate::services::db::{now_unix_secs, Database, SETTING_ACTIVE_PROJECT};
+use crate::services::paths::{canonical_clean, clean_path, clean_path_str};
 use crate::services::watcher::{should_ignore_path, ProjectWatcher};
 
 #[cfg(windows)]
@@ -70,11 +71,11 @@ pub fn validate_path_inside_project(
     project_root: &Path,
     candidate: &Path,
 ) -> Result<PathBuf, AppError> {
-    let canonical_root = std::fs::canonicalize(project_root).map_err(|err| {
+    let canonical_root = canonical_clean(project_root).map_err(|err| {
         AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
             .with_raw(err.to_string())
     })?;
-    let canonical_target = std::fs::canonicalize(candidate).map_err(|err| {
+    let canonical_target = canonical_clean(candidate).map_err(|err| {
         AppError::new("FILE_NOT_FOUND", "The requested file could not be found.")
             .with_raw(err.to_string())
     })?;
@@ -130,7 +131,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ProjectFileEntry>) {
                 out.push(ProjectFileEntry {
                     name,
                     relative_path: rel,
-                    path: path.to_string_lossy().to_string(),
+                    path: clean_path_str(&path.to_string_lossy()),
                 });
             }
         }
@@ -158,7 +159,7 @@ pub fn add_project(
     watcher: State<'_, ProjectWatcher>,
     path: String,
 ) -> Result<Project, AppError> {
-    let canonical = std::fs::canonicalize(path.trim()).map_err(|err| {
+    let canonical = canonical_clean(Path::new(path.trim())).map_err(|err| {
         AppError::new("INVALID_PATH", "That project folder could not be found.")
             .with_raw(err.to_string())
     })?;
@@ -173,7 +174,7 @@ pub fn add_project(
     let project = Project {
         id: Uuid::new_v4().to_string(),
         name,
-        path: canonical.to_string_lossy().to_string(),
+        path: clean_path(&canonical).to_string_lossy().into_owned(),
         kind,
         created_at: now,
         last_opened_at: now,
@@ -185,7 +186,7 @@ pub fn add_project(
 
     db.insert_project(&project)?;
     db.set_setting(SETTING_ACTIVE_PROJECT, &project.id)?;
-    let _ = watcher.watch(app, project.id.clone(), canonical);
+    let _ = watcher.watch(app, project.id.clone(), clean_path(&canonical));
 
     Ok(project)
 }
@@ -211,7 +212,7 @@ pub fn set_active_project(
     id: String,
 ) -> Result<Project, AppError> {
     let project = resolve_registered_project(&db, &id)?;
-    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+    let canonical = canonical_clean(Path::new(&project.path)).map_err(|err| {
         AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
             .with_raw(err.to_string())
     })?;
@@ -235,7 +236,7 @@ pub async fn create_project(
     request: CreateProjectRequest,
 ) -> Result<Project, AppError> {
     let valid_name = validate_project_name(&request.name)?;
-    let parent = std::fs::canonicalize(request.parent_dir.trim()).map_err(|err| {
+    let parent = canonical_clean(Path::new(request.parent_dir.trim())).map_err(|err| {
         AppError::new("INVALID_PATH", "Parent folder could not be found.").with_raw(err.to_string())
     })?;
 
@@ -308,7 +309,7 @@ pub async fn create_project(
                 "--name",
                 &valid_name,
             ])
-            .current_dir(&target_dir)
+            .current_dir(clean_path(&target_dir))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::null());
@@ -330,7 +331,7 @@ pub async fn create_project(
         }
     }
 
-    let canonical = std::fs::canonicalize(&target_dir).map_err(|err| {
+    let canonical = canonical_clean(&target_dir).map_err(|err| {
         AppError::new(
             "CREATE_FAILED",
             "Created folder could not be found after scaffolding.",
@@ -343,7 +344,7 @@ pub async fn create_project(
     let project = Project {
         id: Uuid::new_v4().to_string(),
         name: valid_name,
-        path: canonical.to_string_lossy().to_string(),
+        path: clean_path(&canonical).to_string_lossy().into_owned(),
         kind: detected_kind,
         created_at: now,
         last_opened_at: now,
@@ -355,7 +356,7 @@ pub async fn create_project(
 
     db.insert_project(&project)?;
     db.set_setting(SETTING_ACTIVE_PROJECT, &project.id)?;
-    let _ = watcher.watch(app, project.id.clone(), canonical);
+    let _ = watcher.watch(app, project.id.clone(), clean_path(&canonical));
 
     Ok(project)
 }
@@ -363,15 +364,14 @@ pub async fn create_project(
 #[tauri::command]
 pub fn open_in_vscode(db: State<'_, Database>, project_id: String) -> Result<(), AppError> {
     let project = resolve_registered_project(&db, &project_id)?;
-    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+    let canonical = canonical_clean(Path::new(&project.path)).map_err(|err| {
         AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
             .with_raw(err.to_string())
     })?;
 
+    let clean = clean_path(&canonical);
     let mut cmd = std::process::Command::new("code");
-    cmd.arg(&canonical)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.arg(&clean).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -391,15 +391,16 @@ pub fn open_in_vscode(db: State<'_, Database>, project_id: String) -> Result<(),
 #[tauri::command]
 pub fn open_project_folder(db: State<'_, Database>, project_id: String) -> Result<(), AppError> {
     let project = resolve_registered_project(&db, &project_id)?;
-    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+    let canonical = canonical_clean(Path::new(&project.path)).map_err(|err| {
         AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
             .with_raw(err.to_string())
     })?;
 
     #[cfg(windows)]
     {
+        let clean = clean_path(&canonical);
         std::process::Command::new("explorer")
-            .arg(&canonical)
+            .arg(&clean)
             .spawn()
             .map_err(|err| {
                 AppError::new("OPEN_FOLDER_FAILED", "Could not open File Explorer.")
@@ -416,7 +417,7 @@ pub fn list_project_files(
     project_id: String,
 ) -> Result<Vec<ProjectFileEntry>, AppError> {
     let project = resolve_registered_project(&db, &project_id)?;
-    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+    let canonical = canonical_clean(Path::new(&project.path)).map_err(|err| {
         AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
             .with_raw(err.to_string())
     })?;

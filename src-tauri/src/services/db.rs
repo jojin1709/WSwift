@@ -110,6 +110,50 @@ impl Database {
             let _ = conn.execute(sql, []);
         }
 
+        // Migrate existing rows: strip the Windows \\?\ verbatim prefix
+        // (added by std::fs::canonicalize) from stored project paths so
+        // git/code/explorer/child processes never receive it.
+        let existing: Vec<(String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, path FROM projects")
+                .map_err(|err| {
+                    AppError::new("DB_MIGRATE_FAILED", "Could not read project paths.")
+                        .with_raw(err.to_string())
+                })?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|err| {
+                    AppError::new("DB_MIGRATE_FAILED", "Could not read project paths.")
+                        .with_raw(err.to_string())
+                })?;
+            let mut rows_vec = Vec::new();
+            for row in rows {
+                rows_vec.push(row.map_err(|err| {
+                    AppError::new("DB_MIGRATE_FAILED", "Could not read project path row.")
+                        .with_raw(err.to_string())
+                })?);
+            }
+            rows_vec
+        };
+        for (id, path) in existing {
+            let cleaned = crate::services::paths::clean_path_str(&path);
+            if cleaned != path {
+                // If the cleaned path already exists as a separate row
+                // (UNIQUE(path) conflict), drop this verbatim duplicate.
+                if conn
+                    .execute(
+                        "UPDATE projects SET path = ?2 WHERE id = ?1",
+                        params![id, cleaned],
+                    )
+                    .is_err()
+                {
+                    let _ = conn.execute("DELETE FROM projects WHERE id = ?1", params![id]);
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -212,7 +256,7 @@ impl Database {
             params![
                 project.id,
                 project.name,
-                project.path,
+                crate::services::paths::clean_path_str(&project.path),
                 project.kind.as_str(),
                 project.created_at,
                 project.last_opened_at,
@@ -303,7 +347,9 @@ fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
         id: row.get(0)?,
         name: row.get(1)?,
-        path: row.get(2)?,
+        // Defense in depth: never hand a verbatim-prefixed path to the UI
+        // or a child process, even if a legacy row slipped past migrate().
+        path: crate::services::paths::clean_path_str(&row.get::<_, String>(2)?),
         kind: ProjectKind::from_db(&kind_str),
         created_at: row.get(4)?,
         last_opened_at: row.get(5)?,
@@ -361,5 +407,56 @@ mod tests {
 
         db.remove_project("p1").unwrap();
         assert!(db.list_projects().unwrap().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn insert_strips_verbatim_prefix_before_storing() {
+        let db = Database::open_in_memory().unwrap();
+        let proj = Project {
+            id: "p-verbatim".into(),
+            name: "HelloSwift".into(),
+            path: r"\\?\C:\Projects\HelloSwift".into(),
+            kind: ProjectKind::IosXtool,
+            created_at: 100,
+            last_opened_at: 100,
+            github_repo: None,
+            last_cloud_run_id: None,
+            last_cloud_status: None,
+            last_cloud_minutes: None,
+        };
+        db.insert_project(&proj).unwrap();
+        assert_eq!(
+            db.get_project("p-verbatim").unwrap().unwrap().path,
+            r"C:\Projects\HelloSwift"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migrate_strips_verbatim_prefix_from_existing_rows() {
+        let db = Database::open_in_memory().unwrap();
+        {
+            // Simulate a legacy row written before paths were cleaned.
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, path, kind, created_at, last_opened_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    "legacy",
+                    "Legacy",
+                    r"\\?\C:\Projects\Legacy",
+                    "ios-xtool",
+                    1,
+                    1
+                ],
+            )
+            .unwrap();
+        }
+        db.migrate().unwrap();
+        assert_eq!(
+            db.get_project("legacy").unwrap().unwrap().path,
+            r"C:\Projects\Legacy"
+        );
     }
 }

@@ -460,10 +460,11 @@ pub async fn inject_workflow_and_push(
     let (owner, repo) = validate_repo_slug(&repo_slug)?;
     let token = read_token_from_keyring()?;
 
-    let root = std::fs::canonicalize(&project.path).map_err(|err| {
-        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
-            .with_raw(err.to_string())
-    })?;
+    let root =
+        crate::services::paths::canonical_clean(Path::new(&project.path)).map_err(|err| {
+            AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+                .with_raw(err.to_string())
+        })?;
 
     // Write .github/workflows/wswift-ios.yml inside the canonicalized project root.
     let wf_path = root.join(WORKFLOW_REL_PATH);
@@ -849,12 +850,14 @@ pub async fn download_cloud_artifact(
             AppError::new("WRITE_FAILED", "Could not write extracted artifact file.")
                 .with_raw(err.to_string())
         })?;
-        extracted_files.push(target.to_string_lossy().to_string());
+        extracted_files.push(crate::services::paths::clean_path_str(
+            &target.to_string_lossy(),
+        ));
     }
 
     Ok(CloudArtifactResult {
         artifact_name,
-        output_dir: out_dir.to_string_lossy().to_string(),
+        output_dir: crate::services::paths::clean_path_str(&out_dir.to_string_lossy()),
         extracted_files,
     })
 }

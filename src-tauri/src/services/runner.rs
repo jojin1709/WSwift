@@ -258,7 +258,8 @@ impl ProcessRunner {
         if let Some(cwd) = request.cwd.as_deref() {
             let trimmed = cwd.trim();
             if !trimmed.is_empty() {
-                let path = std::fs::canonicalize(trimmed).map_err(|err| {
+                let path = crate::services::paths::canonical_clean(std::path::Path::new(trimmed))
+                    .map_err(|err| {
                     AppError::new(
                         "INVALID_CWD",
                         "The working folder for this command could not be found.",
@@ -408,7 +409,7 @@ fn resolve_executable_path(program: &str) -> String {
                 .join("WindowsApps")
                 .join("winget.exe");
             if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
+                return crate::services::paths::clean_path_str(&candidate.to_string_lossy());
             }
         }
     }

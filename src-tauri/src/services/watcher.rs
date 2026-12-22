@@ -60,8 +60,14 @@ impl ProjectWatcher {
         }
     }
 
-    pub fn watch(&self, app: AppHandle, project_id: String, root: PathBuf) -> Result<(), AppError> {
+    pub fn watch(
+        &self,
+        app: AppHandle,
+        project_id: String,
+        root_in: PathBuf,
+    ) -> Result<(), AppError> {
         self.stop();
+        let root = crate::services::paths::clean_path(&root_in);
 
         let (event_tx, event_rx) = mpsc::channel::<notify::Result<Event>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
@@ -100,8 +106,9 @@ impl ProjectWatcher {
                             let label = event_kind_label(event.kind);
                             let at = Instant::now();
                             for path in event.paths {
-                                if !should_ignore_path(&path) {
-                                    pending.insert(path, (label, at));
+                                let cleaned = crate::services::paths::clean_path(&path);
+                                if !should_ignore_path(&cleaned) {
+                                    pending.insert(cleaned, (label, at));
                                 }
                             }
                         }

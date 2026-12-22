@@ -298,17 +298,11 @@ pub fn parse_usbipd_devices(stdout: &str) -> Vec<UsbipDevice> {
     devices
 }
 
-/// Strips the Windows verbatim prefix (`\\?\`) added by `std::fs::canonicalize`.
-/// Converts `\\?\UNC\server\share` back to `\\server\share` so UNC checks catch it cleanly.
+/// Strips the Windows verbatim prefix (`\\?\`) added by `std::fs::canonicalize`,
+/// via the `dunce` crate (see `services::paths`). Converts `\\?\UNC\server\share`
+/// back to `\\server\share` so UNC checks catch it cleanly.
 pub fn strip_verbatim_prefix(path: &str) -> String {
-    let trimmed = path.trim().trim_matches('"');
-    if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
-        return rest.to_string();
-    }
-    trimmed.to_string()
+    crate::services::paths::clean_path_str(path)
 }
 
 /// Converts a Windows drive path (e.g. `\\?\C:\Users\me\OneDrive\My App`) to a WSL mount path
@@ -560,7 +554,7 @@ pub fn resolve_usbipd_path() -> String {
             .join("usbipd-win")
             .join("usbipd.exe");
         if candidate.exists() {
-            return candidate.to_string_lossy().to_string();
+            return crate::services::paths::clean_path_str(&candidate.to_string_lossy());
         }
     }
     "usbipd".to_string()

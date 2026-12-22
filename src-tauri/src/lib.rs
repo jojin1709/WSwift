@@ -43,7 +43,9 @@ pub fn run() {
             if let Ok(Some(active_id)) = db.get_setting(SETTING_ACTIVE_PROJECT) {
                 if !active_id.trim().is_empty() {
                     if let Ok(Some(project)) = db.get_project(&active_id) {
-                        if let Ok(canonical) = std::fs::canonicalize(&project.path) {
+                        if let Ok(canonical) =
+                            services::paths::canonical_clean(std::path::Path::new(&project.path))
+                        {
                             let _ = app.state::<ProjectWatcher>().watch(
                                 app.handle().clone(),
                                 project.id,

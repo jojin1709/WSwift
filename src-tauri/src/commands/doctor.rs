@@ -76,7 +76,7 @@ fn find_vswhere_path() -> String {
             .join("Installer")
             .join("vswhere.exe");
         if candidate.exists() {
-            return candidate.to_string_lossy().to_string();
+            return crate::services::paths::clean_path_str(&candidate.to_string_lossy());
         }
     }
     "vswhere".to_string()
