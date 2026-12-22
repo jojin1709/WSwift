@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/app-icon.svg" width="120" height="120" alt="WSwift Logo" />
+  <img src="src-tauri/icons/icon.png" width="120" height="120" alt="WSwift Logo" />
 </p>
 
 <h1 align="center">WSwift</h1>

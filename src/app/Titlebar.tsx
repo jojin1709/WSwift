@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Minus, Square, Copy, X, Search, Flame } from "lucide-react";
+import { Minus, Square, Copy, X, Search } from "lucide-react";
 import {
   closeWindow,
   isWindowMaximized,
@@ -54,12 +54,12 @@ export function Titlebar({ onOpenPalette }: TitlebarProps) {
         data-tauri-drag-region
         className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--color-text)]"
       >
-        <div
+        <img
           data-tauri-drag-region
-          className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--color-amber)]/15 text-[var(--color-amber)]"
-        >
-          <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-        </div>
+          src="/logo.png"
+          alt="WSwift"
+          className="h-5 w-5 rounded-[5px] object-cover"
+        />
         <span data-tauri-drag-region>WSwift</span>
       </div>
 
