@@ -81,6 +81,15 @@ pub fn run() {
             commands::project::list_project_files,
             commands::project::read_project_file,
             commands::project::write_project_file,
+            commands::github::save_github_token,
+            commands::github::get_github_auth_status,
+            commands::github::delete_github_token,
+            commands::github::link_project_repo,
+            commands::github::create_github_repo,
+            commands::github::inject_workflow_and_push,
+            commands::github::dispatch_cloud_build,
+            commands::github::poll_cloud_run,
+            commands::github::download_cloud_artifact,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WSwift");
