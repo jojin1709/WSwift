@@ -181,7 +181,7 @@ export function DoctorDashboard({
             "-e",
             "bash",
             "-lc",
-            "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils",
+            "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils",
           ],
           label: `install usbmuxd (${targetDistro})`,
         });

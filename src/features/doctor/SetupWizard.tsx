@@ -51,7 +51,7 @@ const STEPS = [
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,30}$/;
 
 const UBUNTU_2404_SWIFT_APT_SCRIPT =
-  "set -e && apt-get update && apt-get install -y binutils ca-certificates curl git gnupg2 jq libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tar tzdata unzip zip zlib1g-dev";
+  "set -e && apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y binutils ca-certificates curl git gnupg2 jq libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tar tzdata unzip zip zlib1g-dev";
 
 const SWIFTLY_USER_INSTALL_SCRIPT = [
   "set -e",
@@ -607,7 +607,7 @@ export function SetupWizard({
                           "-e",
                           "bash",
                           "-lc",
-                          "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils curl",
+                          "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils curl",
                         ],
                         label: `install usbmuxd (${targetDistro})`,
                       })
