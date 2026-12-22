@@ -358,6 +358,7 @@ export function App() {
         onRunCommand={handleRunCommand}
         onOpenUrl={handleOpenUrl}
         onSelectXip={handleSelectXip}
+        onCancelRun={(id) => void cancelRun(id)}
         onCreateWslUser={handleCreateWslUser}
         onRefreshUsbip={() => void refreshUsbip()}
         onBindDevice={(busid) => setBindBusidPrompt(busid)}

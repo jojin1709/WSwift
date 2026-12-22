@@ -34,6 +34,7 @@ interface SetupWizardProps {
   onRunCommand: (request: StartRunRequest) => Promise<void>;
   onOpenUrl: (url: string) => Promise<void>;
   onSelectXip: () => Promise<void>;
+  onCancelRun: (runId: string) => void;
   onCreateWslUser: (username: string) => Promise<string>;
   onRefreshUsbip: () => void;
   onBindDevice: (busid: string) => void;
@@ -54,15 +55,18 @@ const UBUNTU_2404_SWIFT_APT_SCRIPT =
 
 const SWIFTLY_USER_INSTALL_SCRIPT = [
   "set -e",
+  'echo "[1/3] Downloading swiftly (official Swift installer)..."',
   "TMP_DIR=$(mktemp -d)",
   'cd "$TMP_DIR"',
-  'curl -fsSL "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz',
+  'curl -fL -# "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz',
   "tar -zxf swiftly.tar.gz",
+  'echo "[2/3] Initializing swiftly..."',
   "./swiftly init --quiet-shell-followup -y",
   'ENV_LINE=\'[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"\'',
   'grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.profile"',
   'grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.bashrc"',
   '. "$HOME/.local/share/swiftly/env.sh"',
+  'echo "[3/3] Downloading & installing Swift 6.4 (~1 GB, please wait)..."',
   "swiftly install --use 6.4",
   "swift --version",
   'rm -rf "$TMP_DIR"',
@@ -70,9 +74,11 @@ const SWIFTLY_USER_INSTALL_SCRIPT = [
 
 const XTOOL_USER_INSTALL_SCRIPT = [
   "set -e",
+  'echo "[1/2] Downloading xtool AppImage..."',
   'mkdir -p "$HOME/.local/bin"',
-  'curl -fL "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool.AppImage"',
+  'curl -fL -# "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool.AppImage"',
   'chmod +x "$HOME/.local/bin/xtool.AppImage"',
+  'echo "[2/2] Creating FUSE-free wrapper at ~/.local/bin/xtool..."',
   'printf \'#!/usr/bin/env bash\\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\\n\' > "$HOME/.local/bin/xtool"',
   'chmod +x "$HOME/.local/bin/xtool"',
   'PATH_LINE=\'export PATH="$HOME/.local/bin:$PATH"\'',
@@ -134,6 +140,7 @@ export function SetupWizard({
   onRunCommand,
   onOpenUrl,
   onSelectXip,
+  onCancelRun,
   onCreateWslUser,
   onRefreshUsbip,
   onBindDevice,
@@ -216,7 +223,9 @@ export function SetupWizard({
     ? "Install Ubuntu first"
     : isStartingRun
       ? "Starting command..."
-      : null;
+      : isRunRunning
+        ? "A command is already running — wait for it to finish or cancel it below"
+        : null;
 
   return (
     <div
@@ -688,11 +697,22 @@ export function SetupWizard({
                     {activeRun.label}
                   </span>
                 </div>
-                <span className="font-mono text-[10px] text-[var(--color-muted)]">
-                  {isRunRunning
-                    ? `still running (${formatElapsed(activeRun.startedAt, now)})`
-                    : "Last 15 lines"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] text-[var(--color-muted)]">
+                    {isRunRunning
+                      ? `still running (${formatElapsed(activeRun.startedAt, now)})`
+                      : "Last 15 lines"}
+                  </span>
+                  {isRunRunning && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelRun(activeRun.runId)}
+                      className="rounded border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--color-error)] hover:bg-[var(--color-error)]/20"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
               <pre
                 ref={logContainerRef}
