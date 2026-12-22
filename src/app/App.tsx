@@ -6,18 +6,26 @@ import { Sidebar } from "./Sidebar";
 import { DoctorDashboard } from "@/features/doctor/DoctorDashboard";
 import { SetupWizard } from "@/features/doctor/SetupWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
+import { CloudPage } from "@/features/cloud/CloudPage";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
   addProject,
   attachUsbipdDevice,
   convertToWslPath,
+  createGithubRepo,
   createProject,
   createWslUser,
+  deleteGithubToken,
+  dispatchCloudBuild,
+  downloadCloudArtifact,
   getActiveProjectId,
+  getGithubAuthStatus,
   getTargetWslDistro,
   getTargetWslUser,
+  injectWorkflowAndPush,
   isAppError,
+  linkProjectRepo,
   listProjects,
   listUsbipdDevices,
   onProjectFileChanged,
@@ -25,12 +33,17 @@ import {
   openInVsCode,
   openProjectFolder,
   pickXcodeXip,
+  pollCloudRun,
   removeProject,
   runAllChecks,
   runSingleCheck,
+  saveGithubToken,
   setActiveProject,
+  type CloudArtifactResult,
+  type CloudRunStatus,
   type CreateProjectRequest,
   type DoctorCheckResult,
+  type GitHubAuthStatus,
   type Project,
   type ProjectFileEvent,
   type StartRunRequest,
@@ -76,6 +89,16 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [recentActivity, setRecentActivity] = useState<ProjectFileEvent[]>([]);
+
+  const [githubAuth, setGithubAuth] = useState<GitHubAuthStatus>({
+    authenticated: false,
+    login: null,
+    avatarUrl: null,
+  });
+  const [cloudRun, setCloudRun] = useState<CloudRunStatus | null>(null);
+  const [cloudArtifact, setCloudArtifact] = useState<CloudArtifactResult | null>(null);
+  const [cloudBuilding, setCloudBuilding] = useState(false);
+  const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
 
   const [usbipDevices, setUsbipDevices] = useState<UsbipDevice[]>([]);
   const [usbipLoading, setUsbipLoading] = useState(false);
@@ -210,6 +233,11 @@ export function App() {
     let active = true;
     setIsCheckingAll(true);
     void refreshProjects();
+    void getGithubAuthStatus()
+      .then((status) => {
+        if (active) setGithubAuth(status);
+      })
+      .catch(() => {});
     runAllChecks()
       .then(async (results) => {
         if (!active) return;
@@ -388,6 +416,94 @@ export function App() {
     }
   }, []);
 
+  const handleSaveGithubToken = useCallback(async (token: string) => {
+    const status = await saveGithubToken(token);
+    setGithubAuth(status);
+    await handleRecheckOne("github_token");
+  }, [handleRecheckOne]);
+
+  const handleDeleteGithubToken = useCallback(async () => {
+    await deleteGithubToken();
+    setGithubAuth({ authenticated: false, login: null, avatarUrl: null });
+    await handleRecheckOne("github_token");
+  }, [handleRecheckOne]);
+
+  const handleLinkRepo = useCallback(
+    async (slug: string) => {
+      if (!activeProjectId) return;
+      const linked = await linkProjectRepo(activeProjectId, slug);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProjectId ? { ...p, githubRepo: linked } : p
+        )
+      );
+    },
+    [activeProjectId]
+  );
+
+  const handleCreateRepo = useCallback(
+    async (name: string, isPrivate: boolean) => {
+      if (!activeProjectId) return;
+      const fullName = await createGithubRepo(activeProjectId, name, isPrivate);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === activeProjectId ? { ...p, githubRepo: fullName } : p
+        )
+      );
+    },
+    [activeProjectId]
+  );
+
+  const handleStartCloudBuild = useCallback(async () => {
+    if (!activeProjectId) return;
+    setCloudBuilding(true);
+    setCloudArtifact(null);
+    setCloudStatusMsg("Injecting wswift-ios.yml and pushing to GitHub...");
+    try {
+      const branch = await injectWorkflowAndPush(activeProjectId);
+      setCloudStatusMsg(`Dispatching macos-latest workflow on ${branch}...`);
+      const runId = await dispatchCloudBuild(activeProjectId, branch);
+
+      let delayMs = 5000;
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const status = await pollCloudRun(activeProjectId, runId);
+        setCloudRun(status);
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === activeProjectId
+              ? {
+                  ...p,
+                  lastCloudRunId: runId,
+                  lastCloudStatus: status.conclusion ?? status.status,
+                  lastCloudMinutes: status.estimatedMacosMinutes,
+                }
+              : p
+          )
+        );
+        if (status.status === "completed") {
+          if (status.conclusion === "success") {
+            setCloudStatusMsg("Downloading artifact to <project>/build/...");
+            const downloaded = await downloadCloudArtifact(activeProjectId, runId);
+            setCloudArtifact(downloaded);
+            setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
+          } else {
+            setCloudStatusMsg(`Cloud build finished with status: ${status.conclusion ?? "failed"}.`);
+          }
+          break;
+        }
+        setCloudStatusMsg(`Run #${runId}: ${status.status}...`);
+        await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+        delayMs = Math.min(15000, Math.round(delayMs * 1.15));
+      }
+    } catch (err) {
+      setCloudStatusMsg(
+        isAppError(err) ? err.message : "Cloud Mac build failed."
+      );
+    } finally {
+      setCloudBuilding(false);
+    }
+  }, [activeProjectId]);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
@@ -450,6 +566,7 @@ export function App() {
                 onOpenVsCode={(id) => void handleOpenVsCode(id)}
                 onOpenFolder={(id) => void handleOpenFolder(id)}
                 onOpenEditor={() => setActivePage("editor")}
+                onOpenCloudBuild={() => setActivePage("cloud")}
                 onRecheckAll={() => void handleRecheckAll()}
                 onRecheckOne={(id) => void handleRecheckOne(id)}
                 onOpenWizard={handleOpenWizard}
@@ -508,9 +625,20 @@ export function App() {
               />
             )}
             {activePage === "cloud" && (
-              <PhasePlaceholder
-                title="Cloud Mac"
-                detail="GitHub Actions macOS builds and artifact downloads will arrive in Phase 5."
+              <CloudPage
+                project={activeProject}
+                auth={githubAuth}
+                cloudRun={cloudRun}
+                artifact={cloudArtifact}
+                isBuilding={cloudBuilding}
+                statusMessage={cloudStatusMsg}
+                onSaveToken={handleSaveGithubToken}
+                onDeleteToken={handleDeleteGithubToken}
+                onLinkRepo={handleLinkRepo}
+                onCreateRepo={handleCreateRepo}
+                onStartCloudBuild={handleStartCloudBuild}
+                onOpenFolder={(id) => void handleOpenFolder(id)}
+                onOpenUrl={(url) => void handleOpenUrl(url)}
               />
             )}
             {activePage === "settings" && (
@@ -551,6 +679,7 @@ export function App() {
           <Sidebar
             targetDistro={targetDistro}
             targetUser={targetUser}
+            activeProject={activeProject}
             usbipDevices={usbipDevices}
             usbipLoading={usbipLoading}
             usbipError={usbipError}

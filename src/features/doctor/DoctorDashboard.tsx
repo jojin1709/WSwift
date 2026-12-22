@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Code2,
   Activity,
+  Cloud,
 } from "lucide-react";
 import type {
   DoctorCheckResult,
@@ -35,6 +36,7 @@ interface DoctorDashboardProps {
   onOpenVsCode: (id: string) => void;
   onOpenFolder: (id: string) => void;
   onOpenEditor: () => void;
+  onOpenCloudBuild: () => void;
   onRecheckAll: () => void;
   onRecheckOne: (id: string) => void;
   onOpenWizard: (initialStep?: number) => void;
@@ -121,6 +123,7 @@ export function DoctorDashboard({
   onOpenVsCode,
   onOpenFolder,
   onOpenEditor,
+  onOpenCloudBuild,
   onRecheckAll,
   onRecheckOne,
   onOpenWizard,
@@ -280,6 +283,15 @@ export function DoctorDashboard({
           >
             <Code2 className="h-3.5 w-3.5 text-[var(--color-amber)]" aria-hidden="true" />
             <span>Quick editor</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={onOpenCloudBuild}
+            className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-40"
+          >
+            <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Build on Cloud Mac</span>
           </button>
         </div>
       </div>

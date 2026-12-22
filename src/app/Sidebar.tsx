@@ -1,9 +1,10 @@
 import { Smartphone, Cloud, Terminal, Zap, RefreshCw, ShieldAlert } from "lucide-react";
-import type { StartRunRequest, UsbipDevice } from "@/lib/tauri";
+import type { Project, StartRunRequest, UsbipDevice } from "@/lib/tauri";
 
 interface SidebarProps {
   targetDistro: string | null;
   targetUser: string | null;
+  activeProject: Project | null;
   usbipDevices: UsbipDevice[];
   usbipLoading: boolean;
   usbipError: string | null;
@@ -16,6 +17,7 @@ interface SidebarProps {
 export function Sidebar({
   targetDistro,
   targetUser,
+  activeProject,
   usbipDevices,
   usbipLoading,
   usbipError,
@@ -152,11 +154,38 @@ export function Sidebar({
             <Cloud className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
             <span>Cloud Mac</span>
           </div>
-          <span className="h-2 w-2 rounded-full bg-[var(--color-muted)]" title="Not configured" />
+          <span
+            className={`h-2 w-2 rounded-full ${
+              activeProject?.lastCloudStatus === "success"
+                ? "bg-[var(--color-ok)]"
+                : activeProject?.lastCloudStatus === "failure"
+                  ? "bg-[var(--color-error)]"
+                  : activeProject?.lastCloudStatus === "in_progress" ||
+                      activeProject?.lastCloudStatus === "queued"
+                    ? "animate-pulse bg-[var(--color-amber)]"
+                    : "bg-[var(--color-muted)]"
+            }`}
+            title={activeProject?.lastCloudStatus ?? "Not run yet"}
+          />
         </div>
-        <p className="mt-2 text-xs text-[var(--color-muted)]">
-          GitHub Actions macOS runner not configured yet.
-        </p>
+        {activeProject?.githubRepo ? (
+          <div className="mt-2 flex flex-col gap-1 text-[11px] text-[var(--color-muted)]">
+            <p className="truncate font-mono text-[var(--color-text)]">
+              {activeProject.githubRepo}
+            </p>
+            <p>
+              Status: {activeProject.lastCloudStatus ?? "ready"}
+              {activeProject.lastCloudMinutes
+                ? ` · ~${activeProject.lastCloudMinutes} min`
+                : ""}
+            </p>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-[var(--color-muted)]">
+            Link a GitHub repo on the Cloud tab to build unsigned IPAs on{" "}
+            <code className="font-mono">macos-latest</code>.
+          </p>
+        )}
       </section>
 
       {/* WSL card */}

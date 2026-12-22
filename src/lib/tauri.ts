@@ -81,6 +81,37 @@ export interface Project {
   kind: ProjectKind;
   createdAt: number;
   lastOpenedAt: number;
+  githubRepo: string | null;
+  lastCloudRunId: number | null;
+  lastCloudStatus: string | null;
+  lastCloudMinutes: number | null;
+}
+
+export interface GitHubAuthStatus {
+  authenticated: boolean;
+  login: string | null;
+  avatarUrl: string | null;
+}
+
+export interface CloudStepStatus {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface CloudRunStatus {
+  runId: number;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string;
+  estimatedMacosMinutes: number;
+  steps: CloudStepStatus[];
+}
+
+export interface CloudArtifactResult {
+  artifactName: string;
+  outputDir: string;
+  extractedFiles: string[];
 }
 
 export interface CreateProjectRequest {
@@ -240,6 +271,65 @@ export async function writeProjectFile(
   content: string
 ): Promise<void> {
   return invoke<void>("write_project_file", { projectId, path, content });
+}
+
+export async function saveGithubToken(token: string): Promise<GitHubAuthStatus> {
+  return invoke<GitHubAuthStatus>("save_github_token", { token });
+}
+
+export async function getGithubAuthStatus(): Promise<GitHubAuthStatus> {
+  return invoke<GitHubAuthStatus>("get_github_auth_status");
+}
+
+export async function deleteGithubToken(): Promise<void> {
+  return invoke<void>("delete_github_token");
+}
+
+export async function linkProjectRepo(
+  projectId: string,
+  repoSlug: string
+): Promise<string> {
+  return invoke<string>("link_project_repo", { projectId, repoSlug });
+}
+
+export async function createGithubRepo(
+  projectId: string,
+  name: string,
+  isPrivate: boolean
+): Promise<string> {
+  return invoke<string>("create_github_repo", {
+    projectId,
+    name,
+    private: isPrivate,
+  });
+}
+
+export async function injectWorkflowAndPush(projectId: string): Promise<string> {
+  return invoke<string>("inject_workflow_and_push", { projectId });
+}
+
+export async function dispatchCloudBuild(
+  projectId: string,
+  branch: string
+): Promise<number> {
+  return invoke<number>("dispatch_cloud_build", { projectId, branch });
+}
+
+export async function pollCloudRun(
+  projectId: string,
+  runId: number
+): Promise<CloudRunStatus> {
+  return invoke<CloudRunStatus>("poll_cloud_run", { projectId, runId });
+}
+
+export async function downloadCloudArtifact(
+  projectId: string,
+  runId: number
+): Promise<CloudArtifactResult> {
+  return invoke<CloudArtifactResult>("download_cloud_artifact", {
+    projectId,
+    runId,
+  });
 }
 
 export async function pickFolder(title = "Select folder"): Promise<string | null> {
