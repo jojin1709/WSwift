@@ -58,6 +58,15 @@ function statusTitle(run: RunRecord): string {
     : `Exited with code ${run.exitCode ?? "unknown"}`;
 }
 
+function formatElapsed(startedAt: number, now: number): string {
+  const totalSec = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const mins = Math.floor(totalSec / 60)
+    .toString()
+    .padStart(2, "0");
+  const secs = (totalSec % 60).toString().padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
 export function LogDrawer({
   open,
   onToggle,
@@ -75,6 +84,7 @@ export function LogDrawer({
   const [wrap, setWrap] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -272,6 +282,15 @@ export function LogDrawer({
 
   const isActiveRunning = activeRun?.status === "running";
 
+  useEffect(() => {
+    if (!isActiveRunning) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isActiveRunning, activeRunId]);
+
   return (
     <section
       aria-label="Log drawer"
@@ -337,6 +356,11 @@ export function LogDrawer({
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass(run)}`}
                     />
                     <span className="max-w-36 truncate font-mono">{run.label}</span>
+                    {run.status === "running" && run.runId === activeRunId && (
+                      <span className="font-mono text-[10px] text-[var(--color-amber)]">
+                        still running ({formatElapsed(run.startedAt, now)})
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"

@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use dashmap::DashMap;
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
+use crate::commands::wsl::decode_wsl_output;
 use crate::models::{
     AppError, RunExitEvent, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
 };
@@ -43,6 +44,142 @@ struct ActiveRun {
 struct StreamLine {
     stream: StreamKind,
     line: String,
+}
+
+/// Incremental byte-to-line decoder that supports:
+/// - UTF-16LE (for `wsl.exe`) with BOM or NUL-byte detection, preserving odd-byte boundaries across reads.
+/// - Plain UTF-8 for other commands (and UTF-8 fallback when `wsl` emits UTF-8 text).
+/// - Splitting lines on `\r\n`, `\n`, or `\r` so progress updates stream immediately.
+#[derive(Debug)]
+pub struct StreamLineDecoder {
+    is_wsl: bool,
+    mode: Option<bool>, // Some(true) = UTF-16LE, Some(false) = UTF-8
+    pending_bytes: Vec<u8>,
+    pending_text: String,
+    saw_cr: bool,
+}
+
+impl StreamLineDecoder {
+    pub fn new(is_wsl: bool) -> Self {
+        Self {
+            is_wsl,
+            mode: if is_wsl { None } else { Some(false) },
+            pending_bytes: Vec::new(),
+            pending_text: String::new(),
+            saw_cr: false,
+        }
+    }
+
+    /// Feeds a raw byte chunk and returns all completed lines.
+    pub fn push_bytes(&mut self, chunk: &[u8]) -> Vec<String> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+
+        self.pending_bytes.extend_from_slice(chunk);
+
+        if self.mode.is_none() {
+            // Wait for at least 2 bytes when possible so BOM / UTF-16LE NUL is reliably detected.
+            if self.pending_bytes.len() < 2 {
+                return Vec::new();
+            }
+            let is_utf16le =
+                self.pending_bytes.starts_with(&[0xFF, 0xFE]) || self.pending_bytes.contains(&0);
+            self.mode = Some(is_utf16le);
+        }
+
+        let decoded = if self.mode == Some(true) {
+            let even_len = self.pending_bytes.len() & !1;
+            if even_len == 0 {
+                return Vec::new();
+            }
+            let slice: Vec<u8> = self.pending_bytes.drain(..even_len).collect();
+            decode_wsl_output(&slice)
+        } else {
+            let bytes = std::mem::take(&mut self.pending_bytes);
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+
+        self.push_text(&decoded)
+    }
+
+    /// Flushes any remaining bytes and partial line at EOF.
+    pub fn finish(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        if !self.pending_bytes.is_empty() {
+            let bytes = std::mem::take(&mut self.pending_bytes);
+            let decoded = if self.is_wsl {
+                decode_wsl_output(&bytes)
+            } else {
+                String::from_utf8_lossy(&bytes).into_owned()
+            };
+            lines.extend(self.push_text(&decoded));
+        }
+
+        if !self.pending_text.is_empty() {
+            lines.push(std::mem::take(&mut self.pending_text));
+        }
+        self.saw_cr = false;
+
+        lines
+    }
+
+    fn push_text(&mut self, text: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+
+        for ch in text.chars() {
+            if ch == '\0' {
+                continue;
+            }
+            if ch == '\r' {
+                lines.push(std::mem::take(&mut self.pending_text));
+                self.saw_cr = true;
+            } else if ch == '\n' {
+                if self.saw_cr {
+                    // Collapse CRLF into a single line break.
+                    self.saw_cr = false;
+                    continue;
+                }
+                lines.push(std::mem::take(&mut self.pending_text));
+            } else {
+                self.saw_cr = false;
+                self.pending_text.push(ch);
+            }
+        }
+
+        lines
+    }
+}
+
+async fn pump_stream<R: AsyncRead + Unpin>(
+    mut reader: R,
+    stream: StreamKind,
+    is_wsl: bool,
+    tx: mpsc::Sender<StreamLine>,
+) {
+    let mut decoder = StreamLineDecoder::new(is_wsl);
+    let mut buf = [0u8; 4096];
+
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => {
+                for line in decoder.push_bytes(&buf[..n]) {
+                    if tx.send(StreamLine { stream, line }).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    for line in decoder.finish() {
+        if tx.send(StreamLine { stream, line }).await.is_err() {
+            return;
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +237,7 @@ impl ProcessRunner {
         request: StartRunRequest,
     ) -> Result<StartRunResponse, AppError> {
         let program = Self::validate_program(&request.program)?;
+        let is_wsl = program == "wsl";
         let run_id = Uuid::new_v4().to_string();
         let label = request.label.unwrap_or_else(|| {
             if request.args.is_empty() {
@@ -151,40 +289,12 @@ impl ProcessRunner {
 
         let stdout_task = stdout.map(|out| {
             let tx = tx.clone();
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(out).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if tx
-                        .send(StreamLine {
-                            stream: StreamKind::Stdout,
-                            line,
-                        })
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
+            tokio::spawn(pump_stream(out, StreamKind::Stdout, is_wsl, tx))
         });
 
         let stderr_task = stderr.map(|err_stream| {
             let tx = tx.clone();
-            tokio::spawn(async move {
-                let mut reader = BufReader::new(err_stream).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if tx
-                        .send(StreamLine {
-                            stream: StreamKind::Stderr,
-                            line,
-                        })
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
+            tokio::spawn(pump_stream(err_stream, StreamKind::Stderr, is_wsl, tx))
         });
 
         drop(tx);
@@ -319,7 +429,18 @@ async fn kill_process_tree(pid: u32) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::ProcessRunner;
+    use super::{ProcessRunner, StreamLineDecoder};
+
+    fn to_utf16le(s: &str, with_bom: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        if with_bom {
+            out.extend_from_slice(&[0xFF, 0xFE]);
+        }
+        for unit in s.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    }
 
     #[test]
     fn allows_listed_executables() {
@@ -346,5 +467,40 @@ mod tests {
         assert!(ProcessRunner::validate_program("cmd").is_err());
         assert!(ProcessRunner::validate_program("C:\\Windows\\System32\\ping.exe").is_err());
         assert!(ProcessRunner::validate_program("").is_err());
+    }
+
+    #[test]
+    fn decodes_utf16le_wsl_stream_with_cr_progress_lines() {
+        let sample = "Downloading: Ubuntu 24.04\r 12.0%\r 48.5%\r100.0%\r\nDone";
+        let bytes = to_utf16le(sample, true);
+
+        let mut decoder = StreamLineDecoder::new(true);
+        let mut lines = Vec::new();
+        // Feed in odd-sized chunks to verify UTF-16LE byte-pair alignment.
+        for chunk in bytes.chunks(5) {
+            lines.extend(decoder.push_bytes(chunk));
+        }
+        lines.extend(decoder.finish());
+
+        assert_eq!(
+            lines,
+            vec![
+                "Downloading: Ubuntu 24.04",
+                " 12.0%",
+                " 48.5%",
+                "100.0%",
+                "Done",
+            ]
+        );
+    }
+
+    #[test]
+    fn splits_utf8_stream_on_cr_and_crlf() {
+        let mut decoder = StreamLineDecoder::new(false);
+        let mut lines = decoder.push_bytes(b"Step 1\rStep 2\r\nStep 3\n");
+        lines.extend(decoder.push_bytes(b"Tail"));
+        lines.extend(decoder.finish());
+
+        assert_eq!(lines, vec!["Step 1", "Step 2", "Step 3", "Tail"]);
     }
 }

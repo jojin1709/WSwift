@@ -109,12 +109,16 @@ function getUsernameDisabledReason(
 
 function isUacCommandLabel(label: string): boolean {
   const lower = label.toLowerCase();
-  return (
-    lower.includes("wsl --install") ||
-    lower.includes("wsl --update") ||
-    lower.includes("winget install") ||
-    lower.includes("usbipd bind")
-  );
+  return lower.includes("winget install") || lower.includes("usbipd bind");
+}
+
+function formatElapsed(startedAt: number, now: number): string {
+  const totalSec = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const mins = Math.floor(totalSec / 60)
+    .toString()
+    .padStart(2, "0");
+  const secs = (totalSec % 60).toString().padStart(2, "0");
+  return `${mins}:${secs}`;
 }
 
 export function SetupWizard({
@@ -142,6 +146,7 @@ export function SetupWizard({
   const [userSuccess, setUserSuccess] = useState<string | null>(null);
   const [runStartedHere, setRunStartedHere] = useState(false);
   const [waitingForUac, setWaitingForUac] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const logContainerRef = useRef<HTMLPreElement | null>(null);
 
@@ -158,7 +163,13 @@ export function SetupWizard({
   useEffect(() => {
     if (!activeRun || activeRun.status !== "running") {
       setWaitingForUac(false);
+      return;
     }
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, [activeRun]);
 
   if (!open) return null;
@@ -314,7 +325,7 @@ export function SetupWizard({
                         args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
                         label: "wsl --install Ubuntu-24.04 --no-launch",
                       },
-                      true
+                      false
                     )
                   }
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
@@ -668,8 +679,10 @@ export function SetupWizard({
                     {activeRun.label}
                   </span>
                 </div>
-                <span className="text-[10px] text-[var(--color-muted)]">
-                  Last 15 lines
+                <span className="font-mono text-[10px] text-[var(--color-muted)]">
+                  {isRunRunning
+                    ? `still running (${formatElapsed(activeRun.startedAt, now)})`
+                    : "Last 15 lines"}
                 </span>
               </div>
               <pre
