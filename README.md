@@ -125,6 +125,21 @@ flowchart LR
 
 ---
 
+## Credits &amp; Acknowledgements
+
+WSwift stands on the shoulders of these awesome open-source projects and communities:
+
+- **[xtool](https://github.com/xtool-org/xtool)** — Cross-platform iOS build &amp; deployment CLI that makes building SwiftPM iOS apps on Linux/WSL2 possible.
+- **[Swift](https://www.swift.org)** &amp; **[swiftly](https://github.com/swiftlang/swiftly)** — The Swift language, toolchain, and official Linux version manager.
+- **[usbipd-win](https://github.com/dorssel/usbipd-win)** — USB/IP passthrough from Windows to WSL2 for connecting physical iPhones.
+- **[libimobiledevice](https://libimobiledevice.org)** &amp; **`usbmuxd`** — Open-source Apple device communication stack on Linux.
+- **[Tauri v2](https://v2.tauri.app)** &amp; **[Rust](https://www.rust-lang.org)** — Lightweight, secure desktop app shell and async backend.
+- **[xterm.js](https://xtermjs.org)** — Live ANSI terminal output in the bottom log drawer.
+- **[React 19](https://react.dev)**, **[Vite](https://vite.dev)**, **[Tailwind CSS](https://tailwindcss.com)** &amp; **[Lucide Icons](https://lucide.dev)** — UI stack and iconography.
+- **Microsoft WSL2** &amp; **Ubuntu** — Linux environment on Windows.
+
+---
+
 ## Sponsors
 
 <p align="center">
