@@ -60,8 +60,8 @@ const SWIFTLY_USER_INSTALL_SCRIPT = [
   "tar -zxf swiftly.tar.gz",
   "./swiftly init --quiet-shell-followup -y",
   'ENV_LINE=\'[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"\'',
-  'grep -qF "$ENV_LINE" "$HOME/.profile" 2>/dev/null || echo "$ENV_LINE" >> "$HOME/.profile"',
-  'grep -qF "$ENV_LINE" "$HOME/.bashrc" 2>/dev/null || echo "$ENV_LINE" >> "$HOME/.bashrc"',
+  'grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.profile"',
+  'grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.bashrc"',
   '. "$HOME/.local/share/swiftly/env.sh"',
   "swiftly install --use 6.4",
   "swift --version",
@@ -76,8 +76,8 @@ const XTOOL_USER_INSTALL_SCRIPT = [
   'printf \'#!/usr/bin/env bash\\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\\n\' > "$HOME/.local/bin/xtool"',
   'chmod +x "$HOME/.local/bin/xtool"',
   'PATH_LINE=\'export PATH="$HOME/.local/bin:$PATH"\'',
-  'grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || echo "$PATH_LINE" >> "$HOME/.profile"',
-  'grep -qF "$PATH_LINE" "$HOME/.bashrc" 2>/dev/null || echo "$PATH_LINE" >> "$HOME/.bashrc"',
+  'grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || printf \'\\n%s\\n\' "$PATH_LINE" >> "$HOME/.profile"',
+  'grep -qF "$PATH_LINE" "$HOME/.bashrc" 2>/dev/null || printf \'\\n%s\\n\' "$PATH_LINE" >> "$HOME/.bashrc"',
   'export PATH="$HOME/.local/bin:$PATH"',
   "xtool --version",
 ].join(" && ");
@@ -314,29 +314,38 @@ export function SetupWizard({
                   Installing Ubuntu-24.04 asks for administrator permission (UAC). Creating the Linux user runs as root inside WSL and sets <code className="font-mono">[user] default=&lt;name&gt;</code> in <code className="font-mono">/etc/wsl.conf</code>.
                 </span>
               </div>
-              <div className="flex flex-col items-start gap-1.5">
-                <button
-                  type="button"
-                  disabled={isStartingRun}
-                  onClick={() =>
-                    void runFromWizard(
-                      {
-                        program: "wsl",
-                        args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
-                        label: "wsl --install Ubuntu-24.04 --no-launch",
-                      },
-                      false
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Install Ubuntu-24.04</span>
-                </button>
-                {isStartingRun && (
-                  <p className="text-[11px] text-[var(--color-muted)]">Starting command...</p>
-                )}
-              </div>
+              {targetDistro ? (
+                <div className="flex items-center gap-2 rounded-[var(--radius-button)] border border-[var(--color-ok)]/40 bg-[var(--color-ok)]/10 px-3 py-2 text-xs text-[var(--color-ok)]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong>{targetDistro}</strong> is already installed and ready.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-start gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isStartingRun}
+                    onClick={() =>
+                      void runFromWizard(
+                        {
+                          program: "wsl",
+                          args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
+                          label: "wsl --install Ubuntu-24.04 --no-launch",
+                        },
+                        false
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Install Ubuntu-24.04</span>
+                  </button>
+                  {isStartingRun && (
+                    <p className="text-[11px] text-[var(--color-muted)]">Starting command...</p>
+                  )}
+                </div>
+              )}
 
               <div className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5">
                 <label
