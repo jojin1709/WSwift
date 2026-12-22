@@ -1,5 +1,15 @@
-import { Smartphone, Cloud, Terminal, Zap, RefreshCw, ShieldAlert } from "lucide-react";
-import type { Project, StartRunRequest, UsbipDevice } from "@/lib/tauri";
+import {
+  Smartphone,
+  Cloud,
+  Terminal,
+  Zap,
+  RefreshCw,
+  ShieldAlert,
+  FolderOpen,
+  Code2,
+  Loader2,
+} from "lucide-react";
+import type { Project, UsbipDevice } from "@/lib/tauri";
 
 interface SidebarProps {
   targetDistro: string | null;
@@ -11,7 +21,11 @@ interface SidebarProps {
   onRefreshUsbip: () => void;
   onBindDevice: (busid: string) => void;
   onAttachDevice: (busid: string) => void;
-  onRunCommand: (request: StartRunRequest) => Promise<void>;
+  cloudBuilding: boolean;
+  onBuildCloud: () => void;
+  onOpenFolderActive: () => void;
+  onOpenVsCodeActive: () => void;
+  onRecheckDoctor: () => void;
 }
 
 export function Sidebar({
@@ -24,6 +38,11 @@ export function Sidebar({
   onRefreshUsbip,
   onBindDevice,
   onAttachDevice,
+  cloudBuilding,
+  onBuildCloud,
+  onOpenFolderActive,
+  onOpenVsCodeActive,
+  onRecheckDoctor,
 }: SidebarProps) {
   const appleDevices = usbipDevices.filter((d) => d.isApple);
   const anyAttachedApple = appleDevices.some(
@@ -212,12 +231,52 @@ export function Sidebar({
       {/* Quick actions card */}
       <section className="glass-card p-3.5">
         <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-text)]">
-          <Zap className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+          <Zap className="h-4 w-4 text-[var(--color-amber)]" aria-hidden="true" />
           <span>Quick Actions</span>
         </div>
-        <p className="mt-2 text-xs text-[var(--color-muted)]">
-          Build and deploy shortcuts will activate in Phase 4.
-        </p>
+        <div className="mt-2.5 flex flex-col gap-1.5">
+          <button
+            type="button"
+            disabled={cloudBuilding}
+            onClick={onBuildCloud}
+            className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 text-[11px] font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+          >
+            {cloudBuilding ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{cloudBuilding ? "Building on Cloud Mac..." : "Build on Cloud Mac"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={onOpenFolderActive}
+            title={activeProject ? "Open the active project folder" : "Select a project first"}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open project folder</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={onOpenVsCodeActive}
+            title={activeProject ? "Open the active project in VS Code" : "Select a project first"}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+          >
+            <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open VS Code</span>
+          </button>
+          <button
+            type="button"
+            onClick={onRecheckDoctor}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Re-check Doctor</span>
+          </button>
+        </div>
       </section>
     </aside>
   );

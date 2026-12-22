@@ -617,7 +617,7 @@ export function SetupWizard({
               <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-info)]/30 bg-[var(--color-info)]/10 p-3 text-[var(--color-text)]">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-info)]" aria-hidden="true" />
                 <span>
-                  Free Apple ID builds expire after <strong>7 days</strong>. Interactive <code className="font-mono">xtool auth</code> / Apple ID login is scheduled for <strong>Phase 4</strong> — do not enter credentials here.
+                  Free Apple ID builds expire after <strong>7 days</strong>. Do not enter Apple ID credentials in this wizard — interactive <code className="font-mono">xtool auth</code> login isn't part of setup yet.
                 </span>
               </div>
               <div className="flex flex-col items-start gap-1.5">

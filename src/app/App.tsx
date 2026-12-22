@@ -1213,7 +1213,15 @@ export function App() {
             onRefreshUsbip={() => void refreshUsbip()}
             onBindDevice={(busid) => setBindBusidPrompt(busid)}
             onAttachDevice={(busid) => void handleAttachDevice(busid)}
-            onRunCommand={handleRunCommand}
+            cloudBuilding={cloudBuilding}
+            onBuildCloud={() => setActivePage("cloud")}
+            onOpenFolderActive={() =>
+              activeProject && void handleOpenFolder(activeProject.id)
+            }
+            onOpenVsCodeActive={() =>
+              activeProject && void handleOpenVsCode(activeProject.id)
+            }
+            onRecheckDoctor={() => void handleRecheckAll()}
           />
         )}
       </div>
