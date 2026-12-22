@@ -19,6 +19,7 @@ import {
   deleteGithubToken,
   dispatchCloudBuild,
   downloadCloudArtifact,
+  formatAppError,
   getActiveProjectId,
   getGithubAuthStatus,
   getTargetWslDistro,
@@ -122,6 +123,7 @@ export function App() {
     clearError,
     subscribe,
     getRunText,
+    appendLogRun,
   } = useRun();
 
   const refreshProjects = useCallback(async () => {
@@ -496,13 +498,14 @@ export function App() {
         delayMs = Math.min(15000, Math.round(delayMs * 1.15));
       }
     } catch (err) {
-      setCloudStatusMsg(
-        isAppError(err) ? err.message : "Cloud Mac build failed."
-      );
+      const detail = formatAppError(err, "Cloud Mac build failed.");
+      setCloudStatusMsg(detail);
+      appendLogRun("Cloud Mac build failed", detail);
+      setLogsOpen(true);
     } finally {
       setCloudBuilding(false);
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, appendLogRun]);
 
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);

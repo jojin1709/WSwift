@@ -143,6 +143,21 @@ export function isAppError(value: unknown): value is AppError {
   );
 }
 
+/** Full human-readable error text: message, then raw output, then fix steps. */
+export function formatAppError(err: unknown, fallbackMessage: string): string {
+  if (!isAppError(err)) {
+    return err instanceof Error ? err.message : fallbackMessage;
+  }
+  const parts = [err.message];
+  if (err.raw && err.raw.trim().length > 0) {
+    parts.push(err.raw.trim());
+  }
+  if (err.steps.length > 0) {
+    parts.push(...err.steps.map((step, idx) => `${idx + 1}. ${step}`));
+  }
+  return parts.join("\n");
+}
+
 export async function getAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
 }

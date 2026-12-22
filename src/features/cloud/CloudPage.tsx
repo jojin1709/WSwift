@@ -13,7 +13,7 @@ import {
   Info,
 } from "lucide-react";
 import {
-  isAppError,
+  formatAppError,
   type CloudArtifactResult,
   type CloudRunStatus,
   type GitHubAuthStatus,
@@ -64,7 +64,7 @@ export function CloudPage({
       await onSaveToken(tokenInput);
       setTokenInput("");
     } catch (err) {
-      setError(isAppError(err) ? err.message : "Could not validate token.");
+      setError(formatAppError(err, "Could not validate token."));
     } finally {
       setBusy(false);
     }
@@ -76,7 +76,7 @@ export function CloudPage({
     try {
       await onLinkRepo(repoInput);
     } catch (err) {
-      setError(isAppError(err) ? err.message : "Could not link repository.");
+      setError(formatAppError(err, "Could not link repository."));
     } finally {
       setBusy(false);
     }
@@ -88,7 +88,7 @@ export function CloudPage({
     try {
       await onCreateRepo(newRepoName, true);
     } catch (err) {
-      setError(isAppError(err) ? err.message : "Could not create repository.");
+      setError(formatAppError(err, "Could not create repository."));
     } finally {
       setBusy(false);
     }
@@ -132,12 +132,14 @@ export function CloudPage({
         </div>
 
         {error && (
-          <div className="rounded-[var(--radius-button)] border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-error)]">
+          <div className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-button)] border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--color-error)]">
             {error}
           </div>
         )}
         {statusMessage && (
-          <p className="text-xs text-[var(--color-amber)]">{statusMessage}</p>
+          <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--color-amber)]">
+            {statusMessage}
+          </p>
         )}
       </div>
 

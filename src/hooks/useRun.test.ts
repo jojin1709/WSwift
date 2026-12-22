@@ -184,6 +184,26 @@ describe("useRun", () => {
     expect(result.current.error).toBeNull();
   });
 
+  it("appends a direct IPC error as a finished log run", async () => {
+    const { result } = renderHook(() => useRun());
+
+    let runId = "";
+    act(() => {
+      runId = result.current.appendLogRun(
+        "Cloud Mac build failed",
+        "git push failed with exit code 128\nfatal: Authentication failed"
+      );
+    });
+
+    expect(runId.length).toBeGreaterThan(0);
+    expect(result.current.activeRunId).toBe(runId);
+    expect(result.current.runs).toHaveLength(1);
+    expect(result.current.runs[0].status).toBe("exited");
+    expect(result.current.getRunText(runId)).toBe(
+      "git push failed with exit code 128\nfatal: Authentication failed"
+    );
+  });
+
   it("cleans up event listeners on unmount", async () => {
     const { unmount } = renderHook(() => useRun());
 

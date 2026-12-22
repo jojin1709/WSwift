@@ -46,6 +46,7 @@ export interface UseRunResult {
   clearError: () => void;
   subscribe: (subscriber: RunStreamSubscriber) => () => void;
   getRunText: (runId: string) => string;
+  appendLogRun: (label: string, text: string) => string;
 }
 
 function toAppError(err: unknown, fallbackMessage: string): AppError {
@@ -208,6 +209,28 @@ export function useRun(): UseRunResult {
     setError(null);
   }, []);
 
+  /** Records output from a direct IPC call (e.g. a failed git push) as a
+   * finished run so it appears in the log drawer alongside streamed runs. */
+  const appendLogRun = useCallback((label: string, text: string): string => {
+    const runId =
+      typeof globalThis.crypto?.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const now = Date.now();
+    const record: RunRecord = {
+      runId,
+      label,
+      status: "exited",
+      exitCode: null,
+      startedAt: now,
+      finishedAt: now,
+      chunks: [{ stream: "stderr", lines: text.split("\n") }],
+    };
+    setRuns((prev) => [...prev, record]);
+    setActiveRunId(runId);
+    return runId;
+  }, []);
+
   const getRunText = useCallback((runId: string): string => {
     const run = runsRef.current.find((r) => r.runId === runId);
     if (!run) return "";
@@ -233,5 +256,6 @@ export function useRun(): UseRunResult {
     clearError,
     subscribe,
     getRunText,
+    appendLogRun,
   };
 }

@@ -257,14 +257,79 @@ async fn validate_token_with_github(token: &str) -> Result<GitHubAuthStatus, App
     })
 }
 
+/// Replaces the GitHub token and the temporary askpass script path with
+/// `***` so neither can leak into errors shown in the UI or logs.
+pub fn redact_secrets(text: &str, token: Option<&str>, askpass_path: Option<&Path>) -> String {
+    let mut redacted = text.to_string();
+    if let Some(askpass) = askpass_path {
+        for candidate in [
+            askpass.to_string_lossy().into_owned(),
+            crate::services::paths::clean_path_str(&askpass.to_string_lossy()),
+        ] {
+            if !candidate.is_empty() {
+                redacted = redacted.replace(&candidate, "***");
+            }
+        }
+    }
+    if let Some(token) = token {
+        let token = token.trim();
+        if !token.is_empty() {
+            redacted = redacted.replace(token, "***");
+        }
+    }
+    redacted
+}
+
+/// Builds the error for a failed git invocation: the message names the exact
+/// command and its exit code, and `raw` carries the real stdout/stderr
+/// (redacted) so the Cloud page and log drawer can show what git said.
+pub fn format_git_error(
+    cwd: &Path,
+    args: &[&str],
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    token: Option<&str>,
+    askpass_path: Option<&Path>,
+) -> AppError {
+    let clean_cwd = crate::services::paths::clean_path_str(&cwd.to_string_lossy());
+    let display_args = args.join(" ");
+    let command = redact_secrets(
+        &format!("git -C {clean_cwd} {display_args}"),
+        token,
+        askpass_path,
+    );
+    let code_label = exit_code
+        .map(|code| code.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let raw = redact_secrets(
+        &format!(
+            "Command: {command}\nExit code: {code_label}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+            stdout.trim_end(),
+            stderr.trim_end()
+        ),
+        token,
+        askpass_path,
+    );
+    AppError::new(
+        "GIT_FAILED",
+        format!("{command} failed with exit code {code_label}."),
+    )
+    .with_raw(raw)
+}
+
 async fn run_git(
     cwd: &Path,
     args: &[&str],
     askpass_token: Option<&str>,
 ) -> Result<String, AppError> {
+    // Every git call goes through `git -C <path>` with a verbatim-cleaned
+    // path; never rely on the child process working directory.
+    let clean_cwd = crate::services::paths::clean_path(cwd);
     let mut cmd = Command::new("git");
-    cmd.args(args)
-        .current_dir(cwd)
+    cmd.arg("-C")
+        .arg(&clean_cwd)
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
@@ -274,8 +339,9 @@ async fn run_git(
 
     let mut temp_askpass: Option<PathBuf> = None;
     if let Some(token) = askpass_token {
-        let script_path =
-            std::env::temp_dir().join(format!("wswift_askpass_{}.cmd", uuid::Uuid::new_v4()));
+        let script_path = crate::services::paths::clean_path(
+            &std::env::temp_dir().join(format!("wswift_askpass_{}.cmd", uuid::Uuid::new_v4())),
+        );
         // Pass token via env var so it is never written into the script or CLI args.
         std::fs::write(&script_path, "@echo off\r\necho %WSWIFT_GIT_TOKEN%\r\n").map_err(
             |err| {
@@ -293,16 +359,23 @@ async fn run_git(
         temp_askpass = Some(script_path);
     }
 
-    let output = cmd.output().await.map_err(|err| {
-        if let Some(ref path) = temp_askpass {
-            let _ = std::fs::remove_file(path);
+    let output = match cmd.output().await {
+        Ok(output) => output,
+        Err(err) => {
+            if let Some(ref path) = temp_askpass {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(format_git_error(
+                &clean_cwd,
+                args,
+                None,
+                "",
+                &format!("Could not run git (make sure git is installed): {err}"),
+                askpass_token,
+                temp_askpass.as_deref(),
+            ));
         }
-        AppError::new(
-            "GIT_FAILED",
-            "Could not run git (make sure git is installed).",
-        )
-        .with_raw(err.to_string())
-    })?;
+    };
 
     if let Some(ref path) = temp_askpass {
         let _ = std::fs::remove_file(path);
@@ -311,14 +384,22 @@ async fn run_git(
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {
-        return Err(AppError::new(
-            "GIT_FAILED",
-            format!("git {} failed.", args.first().copied().unwrap_or("")),
-        )
-        .with_raw(format!("{stdout}\n{stderr}")));
+        return Err(format_git_error(
+            &clean_cwd,
+            args,
+            output.status.code(),
+            &stdout,
+            &stderr,
+            askpass_token,
+            temp_askpass.as_deref(),
+        ));
     }
 
-    Ok(stdout)
+    Ok(redact_secrets(
+        &stdout,
+        askpass_token,
+        temp_askpass.as_deref(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -895,6 +976,49 @@ mod tests {
         assert!(safe_zip_entry_path(dest, "sub/app.ipa").is_some());
         assert!(safe_zip_entry_path(dest, "../evil.exe").is_none());
         assert!(safe_zip_entry_path(dest, "/etc/passwd").is_none());
+    }
+
+    #[test]
+    fn redacts_token_and_askpass_path_from_git_output() {
+        let token = "ghp_supersecret123";
+        let askpass = Path::new(r"C:\Users\jojin\AppData\Local\Temp\wswift_askpass_abc.cmd");
+        let text = format!(
+            "fatal: Authentication failed for 'https://x-token:{token}@github.com/o/r.git'\nrunning {path}\ntoken again: {token}",
+            path = askpass.display()
+        );
+        let redacted = redact_secrets(&text, Some(token), Some(askpass));
+        assert!(!redacted.contains(token), "token leaked: {redacted}");
+        assert!(
+            !redacted.contains("wswift_askpass_abc.cmd"),
+            "askpass path leaked: {redacted}"
+        );
+        assert!(redacted.contains("***"));
+    }
+
+    #[test]
+    fn git_error_names_command_exit_code_and_real_stderr() {
+        let token = "ghp_supersecret123";
+        let askpass = Path::new(r"C:\Temp\wswift_askpass_xyz.cmd");
+        let err = format_git_error(
+            Path::new(r"C:\proj"),
+            &["push", "-u", "origin", "main"],
+            Some(128),
+            "",
+            &format!(
+                "remote: token {token} rejected\nfatal: Authentication failed ({})",
+                askpass.display()
+            ),
+            Some(token),
+            Some(askpass),
+        );
+        assert_eq!(err.code, "GIT_FAILED");
+        assert!(err.message.contains("push"), "message: {}", err.message);
+        assert!(err.message.contains("128"), "message: {}", err.message);
+        assert!(err.message.contains("-C"), "message: {}", err.message);
+        let raw = err.raw.expect("raw git output");
+        assert!(raw.contains("Authentication failed"), "raw: {raw}");
+        assert!(!raw.contains(token), "token leaked into raw: {raw}");
+        assert!(!raw.contains("wswift_askpass_xyz.cmd"), "raw: {raw}");
     }
 
     #[test]
