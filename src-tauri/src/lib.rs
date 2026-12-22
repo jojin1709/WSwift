@@ -2,8 +2,14 @@ pub mod commands;
 pub mod models;
 pub mod services;
 
+use std::path::PathBuf;
+
+use tauri::Manager;
+
 use commands::wsl::WslState;
+use services::db::{Database, SETTING_ACTIVE_PROJECT, SETTING_WSL_DISTRO, SETTING_WSL_USER};
 use services::runner::ProcessRunner;
+use services::watcher::ProjectWatcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -12,6 +18,45 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(ProcessRunner::new())
         .manage(WslState::default())
+        .manage(ProjectWatcher::new())
+        .setup(|app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let db_path = app_data_dir.join("wswift.db");
+            let db = Database::open(&db_path).expect("failed to initialize WSwift database");
+
+            // Restore persisted WSL target distro and Linux user.
+            if let Ok(Some(distro)) = db.get_setting(SETTING_WSL_DISTRO) {
+                if !distro.trim().is_empty() {
+                    app.state::<WslState>().set_target(Some(distro));
+                }
+            }
+            if let Ok(Some(user)) = db.get_setting(SETTING_WSL_USER) {
+                if !user.trim().is_empty() {
+                    app.state::<WslState>().set_user(Some(user));
+                }
+            }
+
+            // Resume file watcher for the last active registered project if it still exists.
+            if let Ok(Some(active_id)) = db.get_setting(SETTING_ACTIVE_PROJECT) {
+                if !active_id.trim().is_empty() {
+                    if let Ok(Some(project)) = db.get_project(&active_id) {
+                        if let Ok(canonical) = std::fs::canonicalize(&project.path) {
+                            let _ = app.state::<ProjectWatcher>().watch(
+                                app.handle().clone(),
+                                project.id,
+                                canonical,
+                            );
+                        }
+                    }
+                }
+            }
+
+            app.manage(db);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::process::start_run,
@@ -25,6 +70,17 @@ pub fn run() {
             commands::wsl::create_wsl_user,
             commands::wsl::list_usbipd_devices,
             commands::wsl::attach_usbipd_device,
+            commands::project::list_projects,
+            commands::project::get_active_project_id,
+            commands::project::add_project,
+            commands::project::remove_project,
+            commands::project::set_active_project,
+            commands::project::create_project,
+            commands::project::open_in_vscode,
+            commands::project::open_project_folder,
+            commands::project::list_project_files,
+            commands::project::read_project_file,
+            commands::project::write_project_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WSwift");

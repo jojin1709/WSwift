@@ -1,1 +1,511 @@
-//! Project registration & management command handlers (implemented in Phase 3).
+//! Project registration, template scaffolding, path validation, and quick-editor file I/O.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use tauri::{AppHandle, State};
+use tokio::process::Command;
+use uuid::Uuid;
+
+use crate::commands::wsl::{windows_to_wsl_path, WslState};
+use crate::models::{AppError, CreateProjectRequest, Project, ProjectFileEntry, ProjectKind};
+use crate::services::db::{now_unix_secs, Database, SETTING_ACTIVE_PROJECT};
+use crate::services::watcher::{should_ignore_path, ProjectWatcher};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const WSL_ENV_PREAMBLE: &str =
+    "[ -f \"$HOME/.local/share/swiftly/env.sh\" ] && . \"$HOME/.local/share/swiftly/env.sh\"; export PATH=\"$HOME/.local/bin:$PATH\"; ";
+
+/// Validates a Swift project name against `^[A-Za-z][A-Za-z0-9_-]{0,47}$`.
+pub fn validate_project_name(name: &str) -> Result<String, AppError> {
+    let trimmed = name.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.is_empty() || bytes.len() > 48 {
+        return Err(AppError::new(
+            "INVALID_PROJECT_NAME",
+            "Project name must be 1 to 48 characters.",
+        ));
+    }
+    if !bytes[0].is_ascii_alphabetic() {
+        return Err(AppError::new(
+            "INVALID_PROJECT_NAME",
+            "Project name must start with a letter.",
+        ));
+    }
+    if !bytes[1..]
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+    {
+        return Err(AppError::new(
+            "INVALID_PROJECT_NAME",
+            "Project name may only contain letters, digits, underscores, and hyphens.",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Detects project kind from files at the canonicalized project root.
+pub fn detect_project_kind(root: &Path) -> Result<ProjectKind, AppError> {
+    if !root.join("Package.swift").is_file() {
+        return Err(AppError::new(
+            "NOT_SWIFTPM",
+            "This folder does not contain a Package.swift file.",
+        )
+        .with_steps(vec![
+            "Choose a SwiftPM project folder (WSwift does not use .xcodeproj).".into(),
+        ]));
+    }
+
+    if root.join("xtool.yml").is_file() {
+        Ok(ProjectKind::IosXtool)
+    } else {
+        Ok(ProjectKind::SwiftPackage)
+    }
+}
+
+/// Canonicalizes `candidate` and verifies it is strictly inside `project_root`.
+pub fn validate_path_inside_project(
+    project_root: &Path,
+    candidate: &Path,
+) -> Result<PathBuf, AppError> {
+    let canonical_root = std::fs::canonicalize(project_root).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+    let canonical_target = std::fs::canonicalize(candidate).map_err(|err| {
+        AppError::new("FILE_NOT_FOUND", "The requested file could not be found.")
+            .with_raw(err.to_string())
+    })?;
+
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(AppError::new(
+            "PATH_OUTSIDE_PROJECT",
+            "Access denied: file path is outside the active project folder.",
+        ));
+    }
+
+    Ok(canonical_target)
+}
+
+fn resolve_registered_project(db: &Database, project_id: &str) -> Result<Project, AppError> {
+    db.get_project(project_id)?.ok_or_else(|| {
+        AppError::new(
+            "PROJECT_NOT_FOUND",
+            "That project is no longer registered in WSwift.",
+        )
+    })
+}
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ProjectFileEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if should_ignore_path(&path) {
+            continue;
+        }
+        if path.is_dir() {
+            collect_files(root, &path, out);
+        } else if path.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_editable = matches!(
+                ext.as_str(),
+                "swift" | "yml" | "yaml" | "json" | "md" | "txt" | "toml"
+            ) || name == "Package.swift"
+                || name == "xtool.yml";
+            if is_editable {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(ProjectFileEntry {
+                    name,
+                    relative_path: rel,
+                    path: path.to_string_lossy().to_string(),
+                });
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_projects(db: State<'_, Database>) -> Result<Vec<Project>, AppError> {
+    db.list_projects()
+}
+
+#[tauri::command]
+pub fn get_active_project_id(db: State<'_, Database>) -> Result<Option<String>, AppError> {
+    db.get_setting(SETTING_ACTIVE_PROJECT)
+}
+
+#[tauri::command]
+pub fn add_project(
+    app: AppHandle,
+    db: State<'_, Database>,
+    watcher: State<'_, ProjectWatcher>,
+    path: String,
+) -> Result<Project, AppError> {
+    let canonical = std::fs::canonicalize(path.trim()).map_err(|err| {
+        AppError::new("INVALID_PATH", "That project folder could not be found.")
+            .with_raw(err.to_string())
+    })?;
+    let kind = detect_project_kind(&canonical)?;
+    let name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("SwiftProject")
+        .to_string();
+    let now = now_unix_secs();
+
+    let project = Project {
+        id: Uuid::new_v4().to_string(),
+        name,
+        path: canonical.to_string_lossy().to_string(),
+        kind,
+        created_at: now,
+        last_opened_at: now,
+    };
+
+    db.insert_project(&project)?;
+    db.set_setting(SETTING_ACTIVE_PROJECT, &project.id)?;
+    let _ = watcher.watch(app, project.id.clone(), canonical);
+
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn remove_project(
+    db: State<'_, Database>,
+    watcher: State<'_, ProjectWatcher>,
+    id: String,
+) -> Result<(), AppError> {
+    if db.get_setting(SETTING_ACTIVE_PROJECT)?.as_deref() == Some(id.as_str()) {
+        watcher.stop();
+        db.set_setting(SETTING_ACTIVE_PROJECT, "")?;
+    }
+    db.remove_project(&id)
+}
+
+#[tauri::command]
+pub fn set_active_project(
+    app: AppHandle,
+    db: State<'_, Database>,
+    watcher: State<'_, ProjectWatcher>,
+    id: String,
+) -> Result<Project, AppError> {
+    let project = resolve_registered_project(&db, &id)?;
+    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+    let now = now_unix_secs();
+    db.touch_project(&project.id, now)?;
+    db.set_setting(SETTING_ACTIVE_PROJECT, &project.id)?;
+    let _ = watcher.watch(app, project.id.clone(), canonical);
+
+    Ok(Project {
+        last_opened_at: now,
+        ..project
+    })
+}
+
+#[tauri::command]
+pub async fn create_project(
+    app: AppHandle,
+    db: State<'_, Database>,
+    wsl_state: State<'_, WslState>,
+    watcher: State<'_, ProjectWatcher>,
+    request: CreateProjectRequest,
+) -> Result<Project, AppError> {
+    let valid_name = validate_project_name(&request.name)?;
+    let parent = std::fs::canonicalize(request.parent_dir.trim()).map_err(|err| {
+        AppError::new("INVALID_PATH", "Parent folder could not be found.").with_raw(err.to_string())
+    })?;
+
+    let target_dir = parent.join(&valid_name);
+    if target_dir.exists() {
+        return Err(AppError::new(
+            "ALREADY_EXISTS",
+            format!("Folder '{valid_name}' already exists in that location."),
+        ));
+    }
+
+    match request.template {
+        ProjectKind::IosXtool => {
+            let distro = wsl_state.get_target().ok_or_else(|| {
+                AppError::new(
+                    "NEEDS_UBUNTU",
+                    "Install and configure Ubuntu-24.04 in the Setup Wizard first.",
+                )
+            })?;
+            let wsl_parent = windows_to_wsl_path(&parent.to_string_lossy())?;
+            let user = wsl_state.get_user();
+
+            let script = format!("{WSL_ENV_PREAMBLE}cd \"$1\" && xtool new \"$2\" --skip-setup");
+            let mut args: Vec<&str> = vec!["-d", &distro];
+            if let Some(ref u) = user {
+                args.push("-u");
+                args.push(u.as_str());
+            }
+            args.extend_from_slice(&["-e", "bash", "-lc", &script, "--", &wsl_parent, &valid_name]);
+
+            let mut cmd = Command::new("wsl");
+            cmd.args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .stdin(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
+            let output = cmd.output().await.map_err(|err| {
+                AppError::new("CREATE_FAILED", "Could not run xtool new inside WSL.")
+                    .with_raw(err.to_string())
+            })?;
+
+            if !output.status.success() {
+                let raw = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return Err(AppError::new(
+                    "CREATE_FAILED",
+                    "xtool could not create the iOS SwiftUI app.",
+                )
+                .with_raw(raw));
+            }
+        }
+        ProjectKind::SwiftPackage => {
+            std::fs::create_dir_all(&target_dir).map_err(|err| {
+                AppError::new("CREATE_FAILED", "Could not create project folder.")
+                    .with_raw(err.to_string())
+            })?;
+
+            let mut cmd = Command::new("swift");
+            cmd.args([
+                "package",
+                "init",
+                "--type",
+                "executable",
+                "--name",
+                &valid_name,
+            ])
+            .current_dir(&target_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
+            let output = cmd.output().await.map_err(|err| {
+                AppError::new(
+                    "SWIFT_MISSING",
+                    "Swift for Windows is required to create a Windows console Swift package.",
+                )
+                .with_raw(err.to_string())
+            })?;
+
+            if !output.status.success() {
+                return Err(AppError::new("CREATE_FAILED", "swift package init failed.")
+                    .with_raw(String::from_utf8_lossy(&output.stderr).to_string()));
+            }
+        }
+    }
+
+    let canonical = std::fs::canonicalize(&target_dir).map_err(|err| {
+        AppError::new(
+            "CREATE_FAILED",
+            "Created folder could not be found after scaffolding.",
+        )
+        .with_raw(err.to_string())
+    })?;
+    let detected_kind = detect_project_kind(&canonical)?;
+    let now = now_unix_secs();
+
+    let project = Project {
+        id: Uuid::new_v4().to_string(),
+        name: valid_name,
+        path: canonical.to_string_lossy().to_string(),
+        kind: detected_kind,
+        created_at: now,
+        last_opened_at: now,
+    };
+
+    db.insert_project(&project)?;
+    db.set_setting(SETTING_ACTIVE_PROJECT, &project.id)?;
+    let _ = watcher.watch(app, project.id.clone(), canonical);
+
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn open_in_vscode(db: State<'_, Database>, project_id: String) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+
+    let mut cmd = std::process::Command::new("code");
+    cmd.arg(&canonical)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map_err(|err| {
+        AppError::new(
+            "VSCODE_FAILED",
+            "Could not open VS Code (make sure `code` is on PATH).",
+        )
+        .with_raw(err.to_string())
+    })?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_project_folder(db: State<'_, Database>, project_id: String) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|err| {
+                AppError::new("OPEN_FOLDER_FAILED", "Could not open File Explorer.")
+                    .with_raw(err.to_string())
+            })?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_project_files(
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<Vec<ProjectFileEntry>, AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let canonical = std::fs::canonicalize(&project.path).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+
+    let mut files = Vec::new();
+    collect_files(&canonical, &canonical, &mut files);
+    files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(files)
+}
+
+#[tauri::command]
+pub fn read_project_file(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<String, AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let valid_path = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
+    std::fs::read_to_string(valid_path).map_err(|err| {
+        AppError::new("READ_FAILED", "Could not read file.").with_raw(err.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn write_project_file(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+    content: String,
+) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let valid_path = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
+    std::fs::write(valid_path, content).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not save file.").with_raw(err.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_project_names() {
+        assert_eq!(validate_project_name("MyApp").unwrap(), "MyApp");
+        assert_eq!(
+            validate_project_name("hello_world-2").unwrap(),
+            "hello_world-2"
+        );
+
+        assert!(validate_project_name("").is_err());
+        assert!(validate_project_name("1App").is_err());
+        assert!(validate_project_name("My App").is_err());
+        assert!(validate_project_name("bad/name").is_err());
+        assert!(validate_project_name(&"A".repeat(49)).is_err());
+    }
+
+    #[test]
+    fn detects_project_kind_from_files() {
+        let base = std::env::temp_dir().join(format!("wswift_kind_{}", Uuid::new_v4()));
+        let pkg_dir = base.join("pkg");
+        let ios_dir = base.join("ios");
+        let empty_dir = base.join("empty");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::create_dir_all(&ios_dir).unwrap();
+        std::fs::create_dir_all(&empty_dir).unwrap();
+
+        std::fs::write(pkg_dir.join("Package.swift"), "// swift-tools-version:6.0").unwrap();
+        assert_eq!(
+            detect_project_kind(&pkg_dir).unwrap(),
+            ProjectKind::SwiftPackage
+        );
+
+        std::fs::write(ios_dir.join("Package.swift"), "// swift-tools-version:6.0").unwrap();
+        std::fs::write(ios_dir.join("xtool.yml"), "version: 1").unwrap();
+        assert_eq!(
+            detect_project_kind(&ios_dir).unwrap(),
+            ProjectKind::IosXtool
+        );
+
+        assert!(detect_project_kind(&empty_dir).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_paths_inside_project_root() {
+        let base = std::env::temp_dir().join(format!("wswift_path_{}", Uuid::new_v4()));
+        let proj = base.join("proj");
+        let outside = base.join("outside.txt");
+        let inside = proj.join("main.swift");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(&inside, "print(1)").unwrap();
+        std::fs::write(&outside, "secret").unwrap();
+
+        assert!(validate_path_inside_project(&proj, &inside).is_ok());
+        assert!(validate_path_inside_project(&proj, &outside).is_err());
+        assert!(validate_path_inside_project(&proj, &proj.join("..").join("outside.txt")).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
