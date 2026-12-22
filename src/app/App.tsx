@@ -353,6 +353,7 @@ export function App() {
         usbipDevices={usbipDevices}
         usbipLoading={usbipLoading}
         isStartingRun={isStarting}
+        activeRun={activeRun}
         onClose={() => setWizardOpen(false)}
         onRunCommand={handleRunCommand}
         onOpenUrl={handleOpenUrl}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   X,
   ChevronLeft,
@@ -11,12 +11,15 @@ import {
   RefreshCw,
   UserPlus,
   Loader2,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import {
   isAppError,
   type StartRunRequest,
   type UsbipDevice,
 } from "@/lib/tauri";
+import type { RunRecord } from "@/hooks/useRun";
 
 interface SetupWizardProps {
   open: boolean;
@@ -26,6 +29,7 @@ interface SetupWizardProps {
   usbipDevices: UsbipDevice[];
   usbipLoading: boolean;
   isStartingRun: boolean;
+  activeRun: RunRecord | null;
   onClose: () => void;
   onRunCommand: (request: StartRunRequest) => Promise<void>;
   onOpenUrl: (url: string) => Promise<void>;
@@ -78,6 +82,41 @@ const XTOOL_USER_INSTALL_SCRIPT = [
   "xtool --version",
 ].join(" && ");
 
+function getUsernameDisabledReason(
+  targetDistro: string | null,
+  rawUsername: string,
+  creatingUser: boolean
+): string | null {
+  if (creatingUser) return "Creating Linux user...";
+  if (!targetDistro) return "Install Ubuntu first";
+
+  const trimmed = rawUsername.trim();
+  if (trimmed.length === 0) return "Enter a lowercase Linux username first";
+  if (/\s/.test(trimmed) || /[A-Z]/.test(trimmed)) {
+    return "Username can't contain spaces or capitals";
+  }
+  if (trimmed.length > 31) {
+    return "Username must be 31 characters or fewer";
+  }
+  if (!/^[a-z_]/.test(trimmed)) {
+    return "Username must start with a lowercase letter or underscore";
+  }
+  if (!USERNAME_RE.test(trimmed)) {
+    return "Use only lowercase letters, digits, underscores, and hyphens";
+  }
+  return null;
+}
+
+function isUacCommandLabel(label: string): boolean {
+  const lower = label.toLowerCase();
+  return (
+    lower.includes("wsl --install") ||
+    lower.includes("wsl --update") ||
+    lower.includes("winget install") ||
+    lower.includes("usbipd bind")
+  );
+}
+
 export function SetupWizard({
   open,
   initialStep,
@@ -86,6 +125,7 @@ export function SetupWizard({
   usbipDevices,
   usbipLoading,
   isStartingRun,
+  activeRun,
   onClose,
   onRunCommand,
   onOpenUrl,
@@ -100,16 +140,50 @@ export function SetupWizard({
   const [creatingUser, setCreatingUser] = useState(false);
   const [userError, setUserError] = useState<string | null>(null);
   const [userSuccess, setUserSuccess] = useState<string | null>(null);
+  const [runStartedHere, setRunStartedHere] = useState(false);
+  const [waitingForUac, setWaitingForUac] = useState(false);
+
+  const logContainerRef = useRef<HTMLPreElement | null>(null);
+
+  const lastLines = activeRun
+    ? activeRun.chunks.flatMap((chunk) => chunk.lines).slice(-15)
+    : [];
+
+  useEffect(() => {
+    if (logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+    }
+  }, [lastLines.length]);
+
+  useEffect(() => {
+    if (!activeRun || activeRun.status !== "running") {
+      setWaitingForUac(false);
+    }
+  }, [activeRun]);
 
   if (!open) return null;
 
   const distroLabel = targetDistro ?? "Ubuntu-24.04";
-  const usernameValid = USERNAME_RE.test(username.trim());
+  const usernameDisabledReason = getUsernameDisabledReason(
+    targetDistro,
+    username,
+    creatingUser
+  );
+  const isRunRunning = activeRun?.status === "running";
+  const showUacSpinner =
+    isRunRunning && (waitingForUac || isUacCommandLabel(activeRun.label));
+
+  const runFromWizard = async (request: StartRunRequest, needsAdmin = false) => {
+    setRunStartedHere(true);
+    setWaitingForUac(needsAdmin);
+    await onRunCommand(request);
+  };
 
   const handleCreateUser = async () => {
     const trimmed = username.trim();
-    if (!USERNAME_RE.test(trimmed)) {
-      setUserError("Use 1–31 chars: start with a-z or _, then a-z, 0-9, _ or -.");
+    const reason = getUsernameDisabledReason(targetDistro, trimmed, false);
+    if (reason) {
+      setUserError(reason);
       return;
     }
     setUserError(null);
@@ -126,6 +200,12 @@ export function SetupWizard({
       setCreatingUser(false);
     }
   };
+
+  const stepDisabledReason = !targetDistro
+    ? "Install Ubuntu first"
+    : isStartingRun
+      ? "Starting command..."
+      : null;
 
   return (
     <div
@@ -176,7 +256,42 @@ export function SetupWizard({
         </div>
 
         {/* Step body */}
-        <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto p-5 text-xs leading-relaxed text-[var(--color-muted)]">
+        <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto p-5 text-xs leading-relaxed text-[var(--color-muted)]">
+          {/* UAC Waiting Banner */}
+          {showUacSpinner && (
+            <div className="flex items-center gap-2.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/40 bg-[var(--color-amber)]/10 px-3 py-2 text-xs text-[var(--color-amber)]">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              <span>Waiting for Windows admin prompt...</span>
+            </div>
+          )}
+
+          {/* Exit Status Banner */}
+          {runStartedHere && activeRun && activeRun.status !== "running" && (
+            <div
+              role="status"
+              className={`flex items-center gap-2.5 rounded-[var(--radius-button)] border px-3 py-2 text-xs ${
+                activeRun.status === "exited" && activeRun.exitCode === 0
+                  ? "border-[var(--color-ok)]/40 bg-[var(--color-ok)]/10 text-[var(--color-ok)]"
+                  : activeRun.status === "cancelled"
+                    ? "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)]"
+                    : "border-[var(--color-error)]/40 bg-[var(--color-error)]/10 text-[var(--color-error)]"
+              }`}
+            >
+              {activeRun.status === "exited" && activeRun.exitCode === 0 ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {activeRun.status === "cancelled"
+                  ? `${activeRun.label} was cancelled.`
+                  : activeRun.exitCode === 0
+                    ? `${activeRun.label} finished successfully (exit code 0).`
+                    : `${activeRun.label} failed (exit code ${activeRun.exitCode ?? "unknown"}).`}
+              </span>
+            </div>
+          )}
+
           {step === 0 && (
             <>
               <p className="text-[var(--color-text)]">
@@ -188,22 +303,28 @@ export function SetupWizard({
                   Installing Ubuntu-24.04 asks for administrator permission (UAC). Creating the Linux user runs as root inside WSL and sets <code className="font-mono">[user] default=&lt;name&gt;</code> in <code className="font-mono">/etc/wsl.conf</code>.
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-col items-start gap-1.5">
                 <button
                   type="button"
                   disabled={isStartingRun}
                   onClick={() =>
-                    void onRunCommand({
-                      program: "wsl",
-                      args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
-                      label: "wsl --install Ubuntu-24.04 --no-launch",
-                    })
+                    void runFromWizard(
+                      {
+                        program: "wsl",
+                        args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
+                        label: "wsl --install Ubuntu-24.04 --no-launch",
+                      },
+                      true
+                    )
                   }
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
                 >
                   <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Install Ubuntu-24.04</span>
                 </button>
+                {isStartingRun && (
+                  <p className="text-[11px] text-[var(--color-muted)]">Starting command...</p>
+                )}
               </div>
 
               <div className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5">
@@ -224,7 +345,7 @@ export function SetupWizard({
                   />
                   <button
                     type="button"
-                    disabled={!targetDistro || !usernameValid || creatingUser}
+                    disabled={usernameDisabledReason !== null}
                     onClick={() => void handleCreateUser()}
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
                   >
@@ -236,11 +357,16 @@ export function SetupWizard({
                     <span>Create user</span>
                   </button>
                 </div>
+                {usernameDisabledReason && (
+                  <p className="mt-1.5 text-[11px] text-[var(--color-warn)]">
+                    {usernameDisabledReason}
+                  </p>
+                )}
                 {userError && (
-                  <p className="mt-2 text-[11px] text-[var(--color-error)]">{userError}</p>
+                  <p className="mt-1.5 text-[11px] text-[var(--color-error)]">{userError}</p>
                 )}
                 {userSuccess && (
-                  <p className="mt-2 text-[11px] text-[var(--color-ok)]">{userSuccess}</p>
+                  <p className="mt-1.5 text-[11px] text-[var(--color-ok)]">{userSuccess}</p>
                 )}
               </div>
             </>
@@ -257,69 +383,71 @@ export function SetupWizard({
                   <code className="font-mono">swiftly</code>&apos;s <code className="font-mono">env.sh</code> is sourced in both <code className="font-mono">~/.profile</code> and <code className="font-mono">~/.bashrc</code> so Swift is on PATH for login and non-interactive shells.
                 </span>
               </div>
-              {!targetDistro && (
-                <p className="text-[var(--color-warn)]">
-                  Needs Ubuntu first — complete Step 1.
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isStartingRun || !targetDistro}
-                  onClick={() =>
-                    void onRunCommand({
-                      program: "wsl",
-                      args: [
-                        "-d",
-                        targetDistro ?? "",
-                        "-u",
-                        "root",
-                        "-e",
-                        "bash",
-                        "-lc",
-                        UBUNTU_2404_SWIFT_APT_SCRIPT,
-                      ],
-                      label: `apt prereqs (${targetDistro})`,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>1. Install apt prerequisites (root)</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isStartingRun || !targetDistro}
-                  onClick={() =>
-                    void onRunCommand({
-                      program: "wsl",
-                      args: targetUser
-                        ? [
-                            "-d",
-                            targetDistro ?? "",
-                            "-u",
-                            targetUser,
-                            "-e",
-                            "bash",
-                            "-lc",
-                            SWIFTLY_USER_INSTALL_SCRIPT,
-                          ]
-                        : [
-                            "-d",
-                            targetDistro ?? "",
-                            "-e",
-                            "bash",
-                            "-lc",
-                            SWIFTLY_USER_INSTALL_SCRIPT,
-                          ],
-                      label: `swiftly install 6.4 (${targetDistro})`,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>2. Install Swift 6.4 (swiftly)</span>
-                </button>
+              <div className="flex flex-col items-start gap-1.5">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={stepDisabledReason !== null}
+                    onClick={() =>
+                      void runFromWizard({
+                        program: "wsl",
+                        args: [
+                          "-d",
+                          targetDistro ?? "",
+                          "-u",
+                          "root",
+                          "-e",
+                          "bash",
+                          "-lc",
+                          UBUNTU_2404_SWIFT_APT_SCRIPT,
+                        ],
+                        label: `apt prereqs (${targetDistro})`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>1. Install apt prerequisites (root)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stepDisabledReason !== null}
+                    onClick={() =>
+                      void runFromWizard({
+                        program: "wsl",
+                        args: targetUser
+                          ? [
+                              "-d",
+                              targetDistro ?? "",
+                              "-u",
+                              targetUser,
+                              "-e",
+                              "bash",
+                              "-lc",
+                              SWIFTLY_USER_INSTALL_SCRIPT,
+                            ]
+                          : [
+                              "-d",
+                              targetDistro ?? "",
+                              "-e",
+                              "bash",
+                              "-lc",
+                              SWIFTLY_USER_INSTALL_SCRIPT,
+                            ],
+                        label: `swiftly install 6.4 (${targetDistro})`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>2. Install Swift 6.4 (swiftly)</span>
+                  </button>
+                </div>
+                {stepDisabledReason && (
+                  <p className="text-[11px] text-[var(--color-warn)]">
+                    {stepDisabledReason}
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -335,34 +463,42 @@ export function SetupWizard({
                   Installing <code className="font-mono">usbipd-win</code> and clicking <strong>Bind</strong> both require administrator permission (UAC).
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isStartingRun}
-                  onClick={() =>
-                    void onRunCommand({
-                      program: "winget",
-                      args: ["install", "--exact", "dorssel.usbipd-win"],
-                      label: "winget install usbipd-win",
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Install usbipd-win (winget)</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={usbipLoading}
-                  onClick={onRefreshUsbip}
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${usbipLoading ? "animate-spin" : ""}`}
-                    aria-hidden="true"
-                  />
-                  <span>Refresh devices</span>
-                </button>
+              <div className="flex flex-col items-start gap-1.5">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={isStartingRun}
+                    onClick={() =>
+                      void runFromWizard(
+                        {
+                          program: "winget",
+                          args: ["install", "--exact", "dorssel.usbipd-win"],
+                          label: "winget install usbipd-win",
+                        },
+                        true
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Install usbipd-win (winget)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={usbipLoading}
+                    onClick={onRefreshUsbip}
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${usbipLoading ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>Refresh devices</span>
+                  </button>
+                </div>
+                {isStartingRun && (
+                  <p className="text-[11px] text-[var(--color-muted)]">Starting command...</p>
+                )}
               </div>
 
               {usbipDevices.length > 0 && (
@@ -426,88 +562,127 @@ export function SetupWizard({
                   Free Apple ID builds expire after <strong>7 days</strong>. Interactive <code className="font-mono">xtool auth</code> / Apple ID login is scheduled for <strong>Phase 4</strong> — do not enter credentials here.
                 </span>
               </div>
-              {!targetDistro && (
-                <p className="text-[var(--color-warn)]">
-                  Needs Ubuntu first — complete Step 1.
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isStartingRun || !targetDistro}
-                  onClick={() =>
-                    void onRunCommand({
-                      program: "wsl",
-                      args: [
-                        "-d",
-                        targetDistro ?? "",
-                        "-u",
-                        "root",
-                        "-e",
-                        "bash",
-                        "-lc",
-                        "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils curl",
-                      ],
-                      label: `install usbmuxd (${targetDistro})`,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>1. Install usbmuxd (root)</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isStartingRun || !targetDistro}
-                  onClick={() =>
-                    void onRunCommand({
-                      program: "wsl",
-                      args: targetUser
-                        ? [
-                            "-d",
-                            targetDistro ?? "",
-                            "-u",
-                            targetUser,
-                            "-e",
-                            "bash",
-                            "-lc",
-                            XTOOL_USER_INSTALL_SCRIPT,
-                          ]
-                        : [
-                            "-d",
-                            targetDistro ?? "",
-                            "-e",
-                            "bash",
-                            "-lc",
-                            XTOOL_USER_INSTALL_SCRIPT,
-                          ],
-                      label: `install xtool (${targetDistro})`,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
-                >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>2. Install xtool</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onOpenUrl("https://developer.apple.com/download/all/")}
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Open Apple Downloads</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isStartingRun || !targetDistro}
-                  onClick={() => void onSelectXip()}
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/40 bg-[var(--color-amber)]/12 px-3.5 py-2 font-semibold text-[var(--color-amber)] hover:bg-[var(--color-amber)]/20 disabled:opacity-50"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>3. Select Xcode.xip &amp; install SDK</span>
-                </button>
+              <div className="flex flex-col items-start gap-1.5">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={stepDisabledReason !== null}
+                    onClick={() =>
+                      void runFromWizard({
+                        program: "wsl",
+                        args: [
+                          "-d",
+                          targetDistro ?? "",
+                          "-u",
+                          "root",
+                          "-e",
+                          "bash",
+                          "-lc",
+                          "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils curl",
+                        ],
+                        label: `install usbmuxd (${targetDistro})`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>1. Install usbmuxd (root)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stepDisabledReason !== null}
+                    onClick={() =>
+                      void runFromWizard({
+                        program: "wsl",
+                        args: targetUser
+                          ? [
+                              "-d",
+                              targetDistro ?? "",
+                              "-u",
+                              targetUser,
+                              "-e",
+                              "bash",
+                              "-lc",
+                              XTOOL_USER_INSTALL_SCRIPT,
+                            ]
+                          : [
+                              "-d",
+                              targetDistro ?? "",
+                              "-e",
+                              "bash",
+                              "-lc",
+                              XTOOL_USER_INSTALL_SCRIPT,
+                            ],
+                        label: `install xtool (${targetDistro})`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>2. Install xtool</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onOpenUrl("https://developer.apple.com/download/all/")}
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Open Apple Downloads</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={stepDisabledReason !== null}
+                    onClick={() => void onSelectXip()}
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/40 bg-[var(--color-amber)]/12 px-3.5 py-2 font-semibold text-[var(--color-amber)] hover:bg-[var(--color-amber)]/20 disabled:opacity-50"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>3. Select Xcode.xip &amp; install SDK</span>
+                  </button>
+                </div>
+                {stepDisabledReason && (
+                  <p className="text-[11px] text-[var(--color-warn)]">
+                    {stepDisabledReason}
+                  </p>
+                )}
               </div>
             </>
+          )}
+
+          {/* Live Log Panel (last 15 lines of active run) */}
+          {activeRun && (
+            <div className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[#07090D]">
+              <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-1.5 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isRunRunning
+                        ? "animate-pulse bg-[var(--color-amber)]"
+                        : activeRun.status === "cancelled"
+                          ? "bg-[var(--color-muted)]"
+                          : activeRun.exitCode === 0
+                            ? "bg-[var(--color-ok)]"
+                            : "bg-[var(--color-error)]"
+                    }`}
+                  />
+                  <span className="font-mono text-[var(--color-text)]">
+                    {activeRun.label}
+                  </span>
+                </div>
+                <span className="text-[10px] text-[var(--color-muted)]">
+                  Last 15 lines
+                </span>
+              </div>
+              <pre
+                ref={logContainerRef}
+                className="max-h-40 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-snug whitespace-pre-wrap text-[var(--color-text)]/90"
+              >
+                {lastLines.length > 0
+                  ? lastLines.join("\n")
+                  : isRunRunning
+                    ? "Waiting for output..."
+                    : "(no output)"}
+              </pre>
+            </div>
           )}
         </div>
 
