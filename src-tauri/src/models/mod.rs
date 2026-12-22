@@ -162,6 +162,7 @@ pub struct Project {
 pub struct GitHubAuthStatus {
     pub authenticated: bool,
     pub login: Option<String>,
+    pub id: Option<i64>,
     pub avatar_url: Option<String>,
 }
 

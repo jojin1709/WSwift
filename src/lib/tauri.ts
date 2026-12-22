@@ -90,6 +90,7 @@ export interface Project {
 export interface GitHubAuthStatus {
   authenticated: boolean;
   login: string | null;
+  id: number | null;
   avatarUrl: string | null;
 }
 

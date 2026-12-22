@@ -250,6 +250,7 @@ async fn validate_token_with_github(token: &str) -> Result<GitHubAuthStatus, App
     Ok(GitHubAuthStatus {
         authenticated: true,
         login: json.get("login").and_then(Value::as_str).map(String::from),
+        id: json.get("id").and_then(Value::as_i64),
         avatar_url: json
             .get("avatar_url")
             .and_then(Value::as_str)
@@ -316,6 +317,110 @@ pub fn format_git_error(
         format!("{command} failed with exit code {code_label}."),
     )
     .with_raw(raw)
+}
+
+/// Default Swift `.gitignore` written before the first commit so build
+/// output (SwiftPM, xtool, IPAs) is never pushed to GitHub.
+pub fn default_gitignore() -> &'static str {
+    "# WSwift / SwiftPM / xtool build output\n.build/\n.swiftpm/\nbuild/\n*.ipa\nxtool/\nDerivedData/\n*.xcuserdata\nxcuserdata/\n.DS_Store\n"
+}
+
+/// Creates `<root>/.gitignore` with [`default_gitignore`] if one does not
+/// already exist; an existing user `.gitignore` is left untouched.
+pub fn ensure_gitignore(root: &Path) -> Result<(), AppError> {
+    let path = root.join(".gitignore");
+    if path.exists() {
+        return Ok(());
+    }
+    std::fs::write(&path, default_gitignore()).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not write default .gitignore.")
+            .with_raw(err.to_string())
+    })
+}
+
+/// GitHub noreply email for a user: `{id}+{login}@users.noreply.github.com`
+/// when the numeric id is known, otherwise `{login}@users.noreply.github.com`.
+pub fn github_noreply_email(login: &str, user_id: Option<i64>) -> String {
+    match user_id {
+        Some(id) => format!("{id}+{login}@users.noreply.github.com"),
+        None => format!("{login}@users.noreply.github.com"),
+    }
+}
+
+/// Sets local `user.name` / `user.email` (GitHub login + noreply email) only
+/// when they are missing, so commits never fail with "identity unknown"
+/// and existing user configuration is preserved.
+async fn ensure_local_git_identity(
+    root: &Path,
+    login: &str,
+    user_id: Option<i64>,
+) -> Result<(), AppError> {
+    let name_out = run_git(root, &["config", "--local", "user.name"], None).await;
+    if name_out.map(|s| s.trim().is_empty()).unwrap_or(true) {
+        run_git(root, &["config", "--local", "user.name", login], None).await?;
+    }
+    let email_out = run_git(root, &["config", "--local", "user.email"], None).await;
+    if email_out.map(|s| s.trim().is_empty()).unwrap_or(true) {
+        let email = github_noreply_email(login, user_id);
+        run_git(root, &["config", "--local", "user.email", &email], None).await?;
+    }
+    Ok(())
+}
+
+/// Parses `git ls-remote` output (`<sha>\t<ref>`) for one exact ref.
+pub fn parse_ls_remote_ref(output: &str, refname: &str) -> Option<String> {
+    for line in output.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(sha), Some(found)) = (parts.next(), parts.next()) {
+            if found == refname && !sha.is_empty() {
+                return Some(sha.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Fails with a clear error instead of force-pushing when the remote
+/// `main` already has commits that are not ancestors of local `HEAD`
+/// (e.g. a repo created with a README/template). A missing branch, an
+/// up-to-date branch, or a fast-forward all pass.
+async fn ensure_remote_main_pushable(root: &Path, token: &str) -> Result<(), AppError> {
+    let ls_remote = run_git(
+        root,
+        &["ls-remote", "origin", "refs/heads/main"],
+        Some(token),
+    )
+    .await?;
+    let Some(remote_sha) = parse_ls_remote_ref(&ls_remote, "refs/heads/main") else {
+        return Ok(());
+    };
+    if let Ok(head) = run_git(root, &["rev-parse", "HEAD"], None).await {
+        if head.trim() == remote_sha {
+            return Ok(());
+        }
+    }
+    match run_git(
+        root,
+        &["merge-base", "--is-ancestor", &remote_sha, "HEAD"],
+        None,
+    )
+    .await
+    {
+        Ok(_) => Ok(()),
+        Err(_) => Err(AppError::new(
+            "GIT_REMOTE_NOT_EMPTY",
+            format!(
+                "The GitHub repo already has commits on 'main' that are not in this project (remote {remote_sha}). WSwift will not force-push over them."
+            ),
+        )
+        .with_steps(vec![
+            "Use a brand-new empty GitHub repo for this project, or delete the existing commits on the remote (no README/template/auto-init).".into(),
+            "Then click Build on Cloud Mac again.".into(),
+        ])
+        .with_raw(format!(
+            "Remote main HEAD: {remote_sha}\nLocal HEAD does not contain it (or it has not been fetched), so pushing would be rejected or would require a force-push."
+        ))),
+    }
 }
 
 async fn run_git(
@@ -441,6 +546,7 @@ pub async fn get_github_auth_status() -> Result<GitHubAuthStatus, AppError> {
         return Ok(GitHubAuthStatus {
             authenticated: false,
             login: None,
+            id: None,
             avatar_url: None,
         });
     };
@@ -450,6 +556,7 @@ pub async fn get_github_auth_status() -> Result<GitHubAuthStatus, AppError> {
         Err(_) => Ok(GitHubAuthStatus {
             authenticated: false,
             login: None,
+            id: None,
             avatar_url: None,
         }),
     }
@@ -566,18 +673,37 @@ pub async fn inject_workflow_and_push(
         run_git(&root, &["checkout", "-B", "main"], None).await?;
     }
 
+    // Default Swift .gitignore before the first commit (no-op if present),
+    // so .build/, IPAs and xtool output are never committed/pushed.
+    ensure_gitignore(&root)?;
+
+    // Local git identity from the GitHub login (fall back to the repo
+    // owner) so the first commit cannot fail with "identity unknown".
+    let (login, user_id) = match validate_token_with_github(&token).await {
+        Ok(status) => (status.login.unwrap_or_else(|| owner.clone()), status.id),
+        Err(_) => (owner.clone(), None),
+    };
+    ensure_local_git_identity(&root, &login, user_id).await?;
+
+    // Always publish from `main`.
+    let _ = run_git(&root, &["branch", "-M", "main"], None).await;
+    let _ = run_git(&root, &["symbolic-ref", "HEAD", "refs/heads/main"], None).await;
+
     let remote_url = format!("https://github.com/{owner}/{repo}.git");
     if run_git(&root, &["remote", "get-url", "origin"], None)
         .await
-        .is_err()
+        .is_ok()
     {
+        run_git(&root, &["remote", "set-url", "origin", &remote_url], None).await?;
+    } else {
         run_git(&root, &["remote", "add", "origin", &remote_url], None).await?;
     }
 
     run_git(&root, &["add", WORKFLOW_REL_PATH], None).await?;
-    let _ = run_git(&root, &["add", "-A"], None).await;
-    // Allow commit to be a no-op if nothing changed.
-    let _ = run_git(
+    run_git(&root, &["add", "-A"], None).await?;
+    // Commit, treating "nothing to commit" as success but surfacing real
+    // failures (e.g. missing identity) instead of swallowing them.
+    if let Err(commit_err) = run_git(
         &root,
         &[
             "commit",
@@ -586,12 +712,26 @@ pub async fn inject_workflow_and_push(
         ],
         None,
     )
-    .await;
+    .await
+    {
+        let dirty = run_git(&root, &["status", "--porcelain"], None)
+            .await
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        if dirty {
+            return Err(commit_err);
+        }
+    }
 
     let branch = run_git(&root, &["rev-parse", "--abbrev-ref", "HEAD"], None)
         .await
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "main".to_string());
+        .ok()
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .unwrap_or_else(|| "main".to_string());
+
+    // Never force-push over remote commits that aren't in this project.
+    ensure_remote_main_pushable(&root, &token).await?;
 
     run_git(&root, &["push", "-u", "origin", &branch], Some(&token)).await?;
 
@@ -1019,6 +1159,59 @@ mod tests {
         assert!(raw.contains("Authentication failed"), "raw: {raw}");
         assert!(!raw.contains(token), "token leaked into raw: {raw}");
         assert!(!raw.contains("wswift_askpass_xyz.cmd"), "raw: {raw}");
+    }
+
+    #[test]
+    fn default_gitignore_covers_swift_and_xtool_output() {
+        let ignore = default_gitignore();
+        assert!(ignore.contains(".build/"), "{ignore}");
+        assert!(ignore.contains(".swiftpm/"), "{ignore}");
+        assert!(ignore.contains("build/"), "{ignore}");
+        assert!(ignore.contains("*.ipa"), "{ignore}");
+        assert!(ignore.contains("xtool/"), "{ignore}");
+    }
+
+    #[test]
+    fn ensure_gitignore_creates_once_and_preserves_existing() {
+        let base = std::env::temp_dir().join(format!("wswift_gitignore_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+
+        ensure_gitignore(&base).unwrap();
+        let created = std::fs::read_to_string(base.join(".gitignore")).unwrap();
+        assert!(created.contains(".build/"));
+
+        std::fs::write(base.join(".gitignore"), "# mine\n").unwrap();
+        ensure_gitignore(&base).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(base.join(".gitignore")).unwrap(),
+            "# mine\n"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn builds_github_noreply_email() {
+        assert_eq!(
+            github_noreply_email("jojin1709", Some(12345)),
+            "12345+jojin1709@users.noreply.github.com"
+        );
+        assert_eq!(
+            github_noreply_email("jojin1709", None),
+            "jojin1709@users.noreply.github.com"
+        );
+    }
+
+    #[test]
+    fn parses_ls_remote_ref() {
+        let out = "abc123\trefs/heads/main\ndef456\trefs/heads/dev\n";
+        assert_eq!(
+            parse_ls_remote_ref(out, "refs/heads/main").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(parse_ls_remote_ref(out, "refs/heads/nope"), None);
+        assert_eq!(parse_ls_remote_ref("", "refs/heads/main"), None);
+        // No partial-ref matches.
+        assert_eq!(parse_ls_remote_ref(out, "refs/heads/mai"), None);
     }
 
     #[test]

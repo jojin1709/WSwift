@@ -94,6 +94,7 @@ export function App() {
   const [githubAuth, setGithubAuth] = useState<GitHubAuthStatus>({
     authenticated: false,
     login: null,
+    id: null,
     avatarUrl: null,
   });
   const [cloudRun, setCloudRun] = useState<CloudRunStatus | null>(null);
@@ -426,7 +427,7 @@ export function App() {
 
   const handleDeleteGithubToken = useCallback(async () => {
     await deleteGithubToken();
-    setGithubAuth({ authenticated: false, login: null, avatarUrl: null });
+    setGithubAuth({ authenticated: false, login: null, id: null, avatarUrl: null });
     await handleRecheckOne("github_token");
   }, [handleRecheckOne]);
 
