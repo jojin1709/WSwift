@@ -13,12 +13,24 @@ import {
   Info,
 } from "lucide-react";
 import {
-  formatAppError,
+  isAppError,
+  type AppError,
   type CloudArtifactResult,
   type CloudRunStatus,
   type GitHubAuthStatus,
   type Project,
 } from "@/lib/tauri";
+import { ErrorPanel } from "@/components/ErrorPanel";
+
+function toPanelError(err: unknown, fallbackMessage: string): AppError {
+  if (isAppError(err)) return err;
+  return {
+    code: "UNKNOWN",
+    message: fallbackMessage,
+    raw: err instanceof Error ? err.message : String(err),
+    steps: [],
+  };
+}
 
 interface CloudPageProps {
   project: Project | null;
@@ -27,6 +39,7 @@ interface CloudPageProps {
   artifact: CloudArtifactResult | null;
   isBuilding: boolean;
   statusMessage: string | null;
+  buildError: AppError | null;
   onSaveToken: (token: string) => Promise<void>;
   onDeleteToken: () => Promise<void>;
   onLinkRepo: (slug: string) => Promise<void>;
@@ -43,6 +56,7 @@ export function CloudPage({
   artifact,
   isBuilding,
   statusMessage,
+  buildError,
   onSaveToken,
   onDeleteToken,
   onLinkRepo,
@@ -55,7 +69,7 @@ export function CloudPage({
   const [repoInput, setRepoInput] = useState(project?.githubRepo ?? "");
   const [newRepoName, setNewRepoName] = useState(project?.name ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
 
   const handleSaveToken = async () => {
     setError(null);
@@ -64,7 +78,7 @@ export function CloudPage({
       await onSaveToken(tokenInput);
       setTokenInput("");
     } catch (err) {
-      setError(formatAppError(err, "Could not validate token."));
+      setError(toPanelError(err, "Could not validate token."));
     } finally {
       setBusy(false);
     }
@@ -76,7 +90,7 @@ export function CloudPage({
     try {
       await onLinkRepo(repoInput);
     } catch (err) {
-      setError(formatAppError(err, "Could not link repository."));
+      setError(toPanelError(err, "Could not link repository."));
     } finally {
       setBusy(false);
     }
@@ -88,7 +102,7 @@ export function CloudPage({
     try {
       await onCreateRepo(newRepoName, true);
     } catch (err) {
-      setError(formatAppError(err, "Could not create repository."));
+      setError(toPanelError(err, "Could not create repository."));
     } finally {
       setBusy(false);
     }
@@ -131,11 +145,8 @@ export function CloudPage({
           </span>
         </div>
 
-        {error && (
-          <div className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-button)] border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3 py-2 font-mono text-[11px] leading-relaxed text-[var(--color-error)]">
-            {error}
-          </div>
-        )}
+        {error && <ErrorPanel error={error} />}
+        {buildError && <ErrorPanel error={buildError} />}
         {statusMessage && (
           <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[var(--color-amber)]">
             {statusMessage}

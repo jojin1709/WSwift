@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { RunLogChunk, RunRecord, RunStreamSubscriber } from "@/hooks/useRun";
+import { ErrorPanel } from "@/components/ErrorPanel";
 
 interface LogDrawerProps {
   open: boolean;
@@ -446,6 +447,23 @@ export function LogDrawer({
           </button>
         </div>
       </div>
+
+      {/* Failed run -> Error Translator "Fix it" panel (raw logs stay in xterm below) */}
+      {open &&
+        activeRun &&
+        activeRun.status === "exited" &&
+        activeRun.exitCode !== 0 && (
+          <div className="max-h-44 shrink-0 overflow-y-auto border-t border-[var(--color-border)] px-3 py-2">
+            <ErrorPanel
+              error={{
+                code: "RUN_FAILED",
+                message: `${activeRun.label} failed (exit code ${activeRun.exitCode ?? "unknown"}).`,
+                raw: getRunText(activeRun.runId) || null,
+                steps: [],
+              }}
+            />
+          </div>
+        )}
 
       {/* xterm container */}
       {open && (

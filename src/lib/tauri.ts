@@ -11,6 +11,14 @@ export interface AppError {
   steps: string[];
 }
 
+export interface TranslatedError {
+  code: string;
+  title: string;
+  cause: string;
+  steps: string[];
+  raw: string | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -157,6 +165,10 @@ export function formatAppError(err: unknown, fallbackMessage: string): string {
     parts.push(...err.steps.map((step, idx) => `${idx + 1}. ${step}`));
   }
   return parts.join("\n");
+}
+
+export async function translateError(err: AppError): Promise<TranslatedError> {
+  return invoke<TranslatedError>("translate_error", { err });
 }
 
 export async function getAppInfo(): Promise<AppInfo> {

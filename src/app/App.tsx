@@ -40,6 +40,7 @@ import {
   runSingleCheck,
   saveGithubToken,
   setActiveProject,
+  type AppError,
   type CloudArtifactResult,
   type CloudRunStatus,
   type CreateProjectRequest,
@@ -101,6 +102,7 @@ export function App() {
   const [cloudArtifact, setCloudArtifact] = useState<CloudArtifactResult | null>(null);
   const [cloudBuilding, setCloudBuilding] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<AppError | null>(null);
 
   const [usbipDevices, setUsbipDevices] = useState<UsbipDevice[]>([]);
   const [usbipLoading, setUsbipLoading] = useState(false);
@@ -461,6 +463,7 @@ export function App() {
     if (!activeProjectId) return;
     setCloudBuilding(true);
     setCloudArtifact(null);
+    setCloudError(null);
     setCloudStatusMsg("Injecting wswift-ios.yml and pushing to GitHub...");
     try {
       const branch = await injectWorkflowAndPush(activeProjectId);
@@ -490,7 +493,16 @@ export function App() {
             setCloudArtifact(downloaded);
             setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
           } else {
-            setCloudStatusMsg(`Cloud build finished with status: ${status.conclusion ?? "failed"}.`);
+            const failedMsg = `Cloud build finished with status: ${status.conclusion ?? "failed"}.`;
+            setCloudStatusMsg(null);
+            setCloudError({
+              code: "CLOUD_BUILD_FAILED",
+              message: failedMsg,
+              raw: status.htmlUrl ? `GitHub run: ${status.htmlUrl}` : null,
+              steps: [],
+            });
+            appendLogRun("Cloud Mac build failed", failedMsg);
+            setLogsOpen(true);
           }
           break;
         }
@@ -500,7 +512,17 @@ export function App() {
       }
     } catch (err) {
       const detail = formatAppError(err, "Cloud Mac build failed.");
-      setCloudStatusMsg(detail);
+      setCloudError(
+        isAppError(err)
+          ? err
+          : {
+              code: "UNKNOWN",
+              message: "Cloud Mac build failed.",
+              raw: detail,
+              steps: [],
+            }
+      );
+      setCloudStatusMsg(null);
       appendLogRun("Cloud Mac build failed", detail);
       setLogsOpen(true);
     } finally {
@@ -636,6 +658,7 @@ export function App() {
                 artifact={cloudArtifact}
                 isBuilding={cloudBuilding}
                 statusMessage={cloudStatusMsg}
+                buildError={cloudError}
                 onSaveToken={handleSaveGithubToken}
                 onDeleteToken={handleDeleteGithubToken}
                 onLinkRepo={handleLinkRepo}

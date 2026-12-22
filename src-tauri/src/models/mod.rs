@@ -29,6 +29,19 @@ impl AppError {
     }
 }
 
+/// Plain-English translation of an [`AppError`] for the "Fix it" panel:
+/// short title, what happened, numbered fix steps, plus the original raw
+/// output (kept behind a "Show raw" toggle in the UI).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslatedError {
+    pub code: String,
+    pub title: String,
+    pub cause: String,
+    pub steps: Vec<String>,
+    pub raw: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {

@@ -16,9 +16,11 @@ import {
 } from "lucide-react";
 import {
   isAppError,
+  type AppError,
   type StartRunRequest,
   type UsbipDevice,
 } from "@/lib/tauri";
+import { ErrorPanel } from "@/components/ErrorPanel";
 import type { RunRecord } from "@/hooks/useRun";
 
 interface SetupWizardProps {
@@ -149,7 +151,7 @@ export function SetupWizard({
   const [step, setStep] = useState(initialStep);
   const [username, setUsername] = useState(targetUser ?? "");
   const [creatingUser, setCreatingUser] = useState(false);
-  const [userError, setUserError] = useState<string | null>(null);
+  const [userError, setUserError] = useState<AppError | null>(null);
   const [userSuccess, setUserSuccess] = useState<string | null>(null);
   const [runStartedHere, setRunStartedHere] = useState(false);
   const [waitingForUac, setWaitingForUac] = useState(false);
@@ -201,7 +203,7 @@ export function SetupWizard({
     const trimmed = username.trim();
     const reason = getUsernameDisabledReason(targetDistro, trimmed, false);
     if (reason) {
-      setUserError(reason);
+      setUserError({ code: "INVALID_USERNAME", message: reason, raw: null, steps: [] });
       return;
     }
     setUserError(null);
@@ -212,7 +214,14 @@ export function SetupWizard({
       setUserSuccess(`Created and set default user '${saved}' in ${distroLabel}.`);
     } catch (err) {
       setUserError(
-        isAppError(err) ? err.message : "Could not create Linux user in WSL."
+        isAppError(err)
+          ? err
+          : {
+              code: "WSL_USER_FAILED",
+              message: "Could not create Linux user in WSL.",
+              raw: err instanceof Error ? err.message : String(err),
+              steps: [],
+            }
       );
     } finally {
       setCreatingUser(false);
@@ -312,6 +321,22 @@ export function SetupWizard({
             </div>
           )}
 
+          {/* Failed wizard run -> Error Translator "Fix it" panel */}
+          {runStartedHere &&
+            activeRun &&
+            activeRun.status === "exited" &&
+            activeRun.exitCode !== 0 && (
+              <ErrorPanel
+                error={{
+                  code: "RUN_FAILED",
+                  message: `${activeRun.label} failed (exit code ${activeRun.exitCode ?? "unknown"}).`,
+                  raw:
+                    activeRun.chunks.flatMap((chunk) => chunk.lines).join("\n") || null,
+                  steps: [],
+                }}
+              />
+            )}
+
           {step === 0 && (
             <>
               <p className="text-[var(--color-text)]">
@@ -392,7 +417,9 @@ export function SetupWizard({
                   </p>
                 )}
                 {userError && (
-                  <p className="mt-1.5 text-[11px] text-[var(--color-error)]">{userError}</p>
+                  <div className="mt-2">
+                    <ErrorPanel error={userError} />
+                  </div>
                 )}
                 {userSuccess && (
                   <p className="mt-1.5 text-[11px] text-[var(--color-ok)]">{userSuccess}</p>
