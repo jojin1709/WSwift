@@ -247,7 +247,8 @@ impl ProcessRunner {
             }
         });
 
-        let mut cmd = Command::new(&program);
+        let executable_path = resolve_executable_path(&program);
+        let mut cmd = Command::new(&executable_path);
         cmd.args(&request.args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -396,6 +397,33 @@ fn flush_buffer(app: &AppHandle, run_id: &str, stream: StreamKind, buf: &mut Vec
             lines,
         },
     );
+}
+
+fn resolve_executable_path(program: &str) -> String {
+    #[cfg(windows)]
+    if program == "winget" {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let candidate = std::path::PathBuf::from(local_app_data)
+                .join("Microsoft")
+                .join("WindowsApps")
+                .join("winget.exe");
+            if candidate.exists() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+    #[cfg(windows)]
+    if program == "usbipd" {
+        if let Ok(program_files) = std::env::var("ProgramFiles") {
+            let candidate = std::path::PathBuf::from(program_files)
+                .join("usbipd-win")
+                .join("usbipd.exe");
+            if candidate.exists() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+    program.to_string()
 }
 
 #[cfg(windows)]

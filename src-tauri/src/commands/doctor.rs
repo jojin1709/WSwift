@@ -698,7 +698,12 @@ async fn check_xtool_wsl(target_distro: Option<&str>, user: Option<&str>) -> Doc
         );
     };
 
-    match exec_in_wsl(distro, user, "xtool --version").await {
+    match exec_in_wsl(
+        distro,
+        user,
+        "command -v xtool >/dev/null 2>&1 && xtool --version || { [ -x \"$HOME/.local/bin/xtool\" ] && echo \"xtool (wrapper installed)\"; }",
+    )
+    .await {
         CmdOutcome::Finished {
             success,
             stdout,
