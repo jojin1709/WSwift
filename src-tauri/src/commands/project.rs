@@ -177,6 +177,10 @@ pub fn add_project(
         kind,
         created_at: now,
         last_opened_at: now,
+        github_repo: None,
+        last_cloud_run_id: None,
+        last_cloud_status: None,
+        last_cloud_minutes: None,
     };
 
     db.insert_project(&project)?;
@@ -342,6 +346,10 @@ pub async fn create_project(
         kind: detected_kind,
         created_at: now,
         last_opened_at: now,
+        github_repo: None,
+        last_cloud_run_id: None,
+        last_cloud_status: None,
+        last_cloud_minutes: None,
     };
 
     db.insert_project(&project)?;

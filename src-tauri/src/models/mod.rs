@@ -151,6 +151,45 @@ pub struct Project {
     pub kind: ProjectKind,
     pub created_at: i64,
     pub last_opened_at: i64,
+    pub github_repo: Option<String>,
+    pub last_cloud_run_id: Option<i64>,
+    pub last_cloud_status: Option<String>,
+    pub last_cloud_minutes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubAuthStatus {
+    pub authenticated: bool,
+    pub login: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudStepStatus {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudRunStatus {
+    pub run_id: i64,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub html_url: String,
+    pub estimated_macos_minutes: i64,
+    pub steps: Vec<CloudStepStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudArtifactResult {
+    pub artifact_name: String,
+    pub output_dir: String,
+    pub extracted_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

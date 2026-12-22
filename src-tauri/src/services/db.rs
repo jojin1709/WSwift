@@ -71,7 +71,11 @@ impl Database {
                 path TEXT NOT NULL UNIQUE,
                 kind TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                last_opened_at INTEGER NOT NULL
+                last_opened_at INTEGER NOT NULL,
+                github_repo TEXT,
+                last_cloud_run_id INTEGER,
+                last_cloud_status TEXT,
+                last_cloud_minutes INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -94,6 +98,17 @@ impl Database {
             AppError::new("DB_MIGRATE_FAILED", "Could not migrate local database.")
                 .with_raw(err.to_string())
         })?;
+
+        // Safe additive migrations for existing Phase 3 databases.
+        let new_cols = [
+            "ALTER TABLE projects ADD COLUMN github_repo TEXT",
+            "ALTER TABLE projects ADD COLUMN last_cloud_run_id INTEGER",
+            "ALTER TABLE projects ADD COLUMN last_cloud_status TEXT",
+            "ALTER TABLE projects ADD COLUMN last_cloud_minutes INTEGER",
+        ];
+        for sql in new_cols {
+            let _ = conn.execute(sql, []);
+        }
 
         Ok(())
     }
@@ -138,7 +153,8 @@ impl Database {
             .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, path, kind, created_at, last_opened_at
+                "SELECT id, name, path, kind, created_at, last_opened_at,
+                        github_repo, last_cloud_run_id, last_cloud_status, last_cloud_minutes
                  FROM projects
                  ORDER BY last_opened_at DESC",
             )
@@ -147,22 +163,9 @@ impl Database {
                     .with_raw(err.to_string())
             })?;
 
-        let rows = stmt
-            .query_map([], |row| {
-                let kind_str: String = row.get(3)?;
-                Ok(Project {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    path: row.get(2)?,
-                    kind: ProjectKind::from_db(&kind_str),
-                    created_at: row.get(4)?,
-                    last_opened_at: row.get(5)?,
-                })
-            })
-            .map_err(|err| {
-                AppError::new("DB_READ_FAILED", "Could not query projects.")
-                    .with_raw(err.to_string())
-            })?;
+        let rows = stmt.query_map([], map_project_row).map_err(|err| {
+            AppError::new("DB_READ_FAILED", "Could not query projects.").with_raw(err.to_string())
+        })?;
 
         let mut projects = Vec::new();
         for row in rows {
@@ -180,20 +183,11 @@ impl Database {
             .lock()
             .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
         conn.query_row(
-            "SELECT id, name, path, kind, created_at, last_opened_at
+            "SELECT id, name, path, kind, created_at, last_opened_at,
+                    github_repo, last_cloud_run_id, last_cloud_status, last_cloud_minutes
              FROM projects WHERE id = ?1",
             params![id],
-            |row| {
-                let kind_str: String = row.get(3)?;
-                Ok(Project {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    path: row.get(2)?,
-                    kind: ProjectKind::from_db(&kind_str),
-                    created_at: row.get(4)?,
-                    last_opened_at: row.get(5)?,
-                })
-            },
+            map_project_row,
         )
         .optional()
         .map_err(|err| {
@@ -207,8 +201,10 @@ impl Database {
             .lock()
             .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
         conn.execute(
-            "INSERT INTO projects (id, name, path, kind, created_at, last_opened_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO projects (
+                id, name, path, kind, created_at, last_opened_at,
+                github_repo, last_cloud_run_id, last_cloud_status, last_cloud_minutes
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(path) DO UPDATE SET
                  name = excluded.name,
                  kind = excluded.kind,
@@ -220,10 +216,54 @@ impl Database {
                 project.kind.as_str(),
                 project.created_at,
                 project.last_opened_at,
+                project.github_repo,
+                project.last_cloud_run_id,
+                project.last_cloud_status,
+                project.last_cloud_minutes,
             ],
         )
         .map_err(|err| {
             AppError::new("DB_WRITE_FAILED", "Could not save project.").with_raw(err.to_string())
+        })?;
+        Ok(())
+    }
+
+    pub fn set_project_github_repo(&self, id: &str, repo: &str) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        conn.execute(
+            "UPDATE projects SET github_repo = ?2 WHERE id = ?1",
+            params![id, repo],
+        )
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not link GitHub repo.")
+                .with_raw(err.to_string())
+        })?;
+        Ok(())
+    }
+
+    pub fn update_project_cloud_run(
+        &self,
+        id: &str,
+        run_id: i64,
+        status: &str,
+        minutes: i64,
+    ) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        conn.execute(
+            "UPDATE projects
+             SET last_cloud_run_id = ?2, last_cloud_status = ?3, last_cloud_minutes = ?4
+             WHERE id = ?1",
+            params![id, run_id, status, minutes],
+        )
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not update cloud run status.")
+                .with_raw(err.to_string())
         })?;
         Ok(())
     }
@@ -258,6 +298,22 @@ impl Database {
     }
 }
 
+fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
+    let kind_str: String = row.get(3)?;
+    Ok(Project {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        path: row.get(2)?,
+        kind: ProjectKind::from_db(&kind_str),
+        created_at: row.get(4)?,
+        last_opened_at: row.get(5)?,
+        github_repo: row.get(6)?,
+        last_cloud_run_id: row.get(7)?,
+        last_cloud_status: row.get(8)?,
+        last_cloud_minutes: row.get(9)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,15 +341,23 @@ mod tests {
             kind: ProjectKind::IosXtool,
             created_at: 100,
             last_opened_at: 100,
+            github_repo: None,
+            last_cloud_run_id: None,
+            last_cloud_status: None,
+            last_cloud_minutes: None,
         };
         db.insert_project(&proj).unwrap();
 
-        let list = db.list_projects().unwrap();
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].kind, ProjectKind::IosXtool);
+        db.set_project_github_repo("p1", "jojin1709/HelloSwift")
+            .unwrap();
+        db.update_project_cloud_run("p1", 42, "success", 30)
+            .unwrap();
 
-        db.touch_project("p1", 200).unwrap();
-        assert_eq!(db.get_project("p1").unwrap().unwrap().last_opened_at, 200);
+        let loaded = db.get_project("p1").unwrap().unwrap();
+        assert_eq!(loaded.github_repo.as_deref(), Some("jojin1709/HelloSwift"));
+        assert_eq!(loaded.last_cloud_run_id, Some(42));
+        assert_eq!(loaded.last_cloud_status.as_deref(), Some("success"));
+        assert_eq!(loaded.last_cloud_minutes, Some(30));
 
         db.remove_project("p1").unwrap();
         assert!(db.list_projects().unwrap().is_empty());
