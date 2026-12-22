@@ -9,7 +9,8 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::commands::wsl::{
-    decode_wsl_output, parse_wsl_distro_list, parse_wsl_version, pick_usable_distro, WslState,
+    decode_wsl_output, parse_wsl_distro_list, parse_wsl_version, pick_usable_distro,
+    resolve_usbipd_path, WslState,
 };
 use crate::models::{AppError, DoctorCheckResult, DoctorFixAction, DoctorStatus};
 
@@ -667,7 +668,8 @@ async fn check_usbmuxd_wsl(target_distro: Option<&str>, user: Option<&str>) -> D
 }
 
 async fn check_usbipd_windows() -> DoctorCheckResult {
-    match exec_with_timeout("usbipd", &["list"]).await {
+    let usbipd_path = resolve_usbipd_path();
+    match exec_with_timeout(&usbipd_path, &["list"]).await {
         CmdOutcome::Finished {
             success, stdout, ..
         } => parse_usbipd_list(success, &String::from_utf8_lossy(&stdout)),

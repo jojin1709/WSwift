@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
-use crate::commands::wsl::decode_wsl_output;
+use crate::commands::wsl::{decode_wsl_output, resolve_usbipd_path};
 use crate::models::{
     AppError, RunExitEvent, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
 };
@@ -414,14 +414,7 @@ fn resolve_executable_path(program: &str) -> String {
     }
     #[cfg(windows)]
     if program == "usbipd" {
-        if let Ok(program_files) = std::env::var("ProgramFiles") {
-            let candidate = std::path::PathBuf::from(program_files)
-                .join("usbipd-win")
-                .join("usbipd.exe");
-            if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
+        return resolve_usbipd_path();
     }
     program.to_string()
 }

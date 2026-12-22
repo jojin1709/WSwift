@@ -464,9 +464,23 @@ pub async fn create_wsl_user(
     Ok(valid_user)
 }
 
+/// Resolves `usbipd.exe` using the standard Windows install location when not yet on PATH.
+pub fn resolve_usbipd_path() -> String {
+    #[cfg(windows)]
+    if let Ok(program_files) = std::env::var("ProgramFiles") {
+        let candidate = std::path::PathBuf::from(program_files)
+            .join("usbipd-win")
+            .join("usbipd.exe");
+        if candidate.exists() {
+            return candidate.to_string_lossy().to_string();
+        }
+    }
+    "usbipd".to_string()
+}
+
 #[tauri::command]
 pub async fn list_usbipd_devices() -> Result<Vec<UsbipDevice>, AppError> {
-    let mut cmd = Command::new("usbipd");
+    let mut cmd = Command::new(resolve_usbipd_path());
     cmd.args(["list"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -500,7 +514,7 @@ pub async fn list_usbipd_devices() -> Result<Vec<UsbipDevice>, AppError> {
 pub async fn attach_usbipd_device(busid: String) -> Result<String, AppError> {
     let valid_busid = validate_busid(&busid)?;
 
-    let mut cmd = Command::new("usbipd");
+    let mut cmd = Command::new(resolve_usbipd_path());
     cmd.args(["attach", "--wsl", "--busid", &valid_busid])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
