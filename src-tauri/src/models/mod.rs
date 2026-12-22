@@ -89,6 +89,7 @@ pub enum DoctorStatus {
 pub enum DoctorFixAction {
     OpenInstallGuide { url: String, label: String },
     RunWslInstall,
+    RunWslUpdate,
     RunWslSwiftInstall,
     RunUsbmuxdInstall,
     RunXtoolInstall,
@@ -106,4 +107,14 @@ pub struct DoctorCheckResult {
     pub status: DoctorStatus,
     pub detail: String,
     pub fix_action: Option<DoctorFixAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbipDevice {
+    pub busid: String,
+    pub vid_pid: String,
+    pub device: String,
+    pub state: String,
+    pub is_apple: bool,
 }

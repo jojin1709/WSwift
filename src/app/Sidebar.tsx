@@ -1,23 +1,148 @@
-import { Smartphone, Cloud, Terminal, Zap } from "lucide-react";
+import { Smartphone, Cloud, Terminal, Zap, RefreshCw, ShieldAlert } from "lucide-react";
+import type { StartRunRequest, UsbipDevice } from "@/lib/tauri";
 
-export function Sidebar() {
+interface SidebarProps {
+  targetDistro: string | null;
+  targetUser: string | null;
+  usbipDevices: UsbipDevice[];
+  usbipLoading: boolean;
+  usbipError: string | null;
+  onRefreshUsbip: () => void;
+  onBindDevice: (busid: string) => void;
+  onAttachDevice: (busid: string) => void;
+  onRunCommand: (request: StartRunRequest) => Promise<void>;
+}
+
+export function Sidebar({
+  targetDistro,
+  targetUser,
+  usbipDevices,
+  usbipLoading,
+  usbipError,
+  onRefreshUsbip,
+  onBindDevice,
+  onAttachDevice,
+}: SidebarProps) {
+  const appleDevices = usbipDevices.filter((d) => d.isApple);
+  const anyAttachedApple = appleDevices.some(
+    (d) => d.state.toLowerCase() === "attached"
+  );
+
   return (
     <aside
       aria-label="Status sidebar"
       className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-[var(--color-border)] bg-[var(--color-bg)] p-3"
     >
-      {/* iPhone status card */}
+      {/* iPhone status & USBIPD card */}
       <section className="glass-card p-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-text)]">
-            <Smartphone className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
-            <span>iPhone</span>
+            <Smartphone
+              className={`h-4 w-4 ${anyAttachedApple ? "text-[var(--color-ok)]" : "text-[var(--color-muted)]"}`}
+              aria-hidden="true"
+            />
+            <span>iPhone (USBIPD)</span>
           </div>
-          <span className="h-2 w-2 rounded-full bg-[var(--color-muted)]" title="Not checked yet" />
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                anyAttachedApple
+                  ? "bg-[var(--color-ok)]"
+                  : appleDevices.length > 0
+                    ? "bg-[var(--color-warn)]"
+                    : "bg-[var(--color-muted)]"
+              }`}
+              title={
+                anyAttachedApple
+                  ? "Attached to WSL"
+                  : appleDevices.length > 0
+                    ? "Detected, not attached"
+                    : "No Apple device detected"
+              }
+            />
+            <button
+              type="button"
+              onClick={onRefreshUsbip}
+              disabled={usbipLoading}
+              aria-label="Refresh USB devices"
+              title="Refresh USB devices"
+              className="rounded p-1 text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-40"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${usbipLoading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
-        <p className="mt-2 text-xs text-[var(--color-muted)]">
-          No device detected yet. Connect via USB to inspect in Phase 4.
-        </p>
+
+        {usbipError ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--color-muted)]">
+            {usbipError}
+          </p>
+        ) : usbipDevices.length === 0 ? (
+          <p className="mt-2 text-[11px] text-[var(--color-muted)]">
+            No USB devices reported yet. Click refresh after plugging in your iPhone.
+          </p>
+        ) : (
+          <div className="mt-2.5 flex flex-col gap-2">
+            {usbipDevices.map((dev) => {
+              const attached = dev.state.toLowerCase() === "attached";
+              const shared = dev.state.toLowerCase() === "shared";
+              return (
+                <div
+                  key={dev.busid}
+                  className={`rounded-lg border p-2 text-[11px] ${
+                    dev.isApple
+                      ? "border-[var(--color-amber)]/40 bg-[var(--color-amber)]/10"
+                      : "border-[var(--color-border)] bg-[var(--color-surface)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono font-semibold text-[var(--color-text)]">
+                      {dev.busid}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        dev.isApple
+                          ? "bg-[var(--color-amber)]/20 text-[var(--color-amber)]"
+                          : "bg-white/5 text-[var(--color-muted)]"
+                      }`}
+                    >
+                      {dev.isApple ? "Apple · " : ""}
+                      {dev.state}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-[var(--color-muted)]" title={dev.device}>
+                    {dev.device} ({dev.vidPid})
+                  </p>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    {!shared && !attached && (
+                      <button
+                        type="button"
+                        onClick={() => onBindDevice(dev.busid)}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-text)] hover:border-[var(--color-warn)]/40 hover:text-[var(--color-warn)]"
+                        title="Requires Admin privileges"
+                      >
+                        <ShieldAlert className="h-2.5 w-2.5" aria-hidden="true" />
+                        <span>Bind</span>
+                      </button>
+                    )}
+                    {!attached && (
+                      <button
+                        type="button"
+                        onClick={() => onAttachDevice(dev.busid)}
+                        className="rounded bg-[var(--color-amber)] px-2 py-0.5 text-[10px] font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
+                      >
+                        Attach to WSL
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Cloud Mac card */}
@@ -39,12 +164,19 @@ export function Sidebar() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-text)]">
             <Terminal className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
-            <span>WSL2</span>
+            <span>WSL2 Target</span>
           </div>
-          <span className="h-2 w-2 rounded-full bg-[var(--color-muted)]" title="Not checked yet" />
+          <span
+            className={`h-2 w-2 rounded-full ${
+              targetDistro ? "bg-[var(--color-ok)]" : "bg-[var(--color-warn)]"
+            }`}
+            title={targetDistro ? `Using ${targetDistro}` : "Needs Ubuntu"}
+          />
         </div>
         <p className="mt-2 text-xs text-[var(--color-muted)]">
-          Environment checks will run in Phase 2.
+          {targetDistro
+            ? `Distro: ${targetDistro}${targetUser ? ` · User: ${targetUser}` : ""}`
+            : "Needs Ubuntu (docker-desktop is ignored)."}
         </p>
       </section>
 
@@ -55,7 +187,7 @@ export function Sidebar() {
           <span>Quick Actions</span>
         </div>
         <p className="mt-2 text-xs text-[var(--color-muted)]">
-          Actions will appear here once process streaming and checks are connected.
+          Build and deploy shortcuts will activate in Phase 4.
         </p>
       </section>
     </aside>

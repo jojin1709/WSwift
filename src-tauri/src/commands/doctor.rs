@@ -9,7 +9,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::commands::wsl::{
-    decode_wsl_output, parse_wsl_distro_list, pick_usable_distro, WslState,
+    decode_wsl_output, parse_wsl_distro_list, parse_wsl_version, pick_usable_distro, WslState,
 };
 use crate::models::{AppError, DoctorCheckResult, DoctorFixAction, DoctorStatus};
 
@@ -17,6 +17,10 @@ use crate::models::{AppError, DoctorCheckResult, DoctorFixAction, DoctorStatus};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Shell preamble so every in-WSL check finds swiftly's Swift toolchain and ~/.local/bin/xtool.
+const WSL_ENV_PREAMBLE: &str =
+    "[ -f \"$HOME/.local/share/swiftly/env.sh\" ] && . \"$HOME/.local/share/swiftly/env.sh\"; export PATH=\"$HOME/.local/bin:$PATH\"; ";
 
 #[derive(Debug)]
 enum CmdOutcome {
@@ -50,6 +54,17 @@ async fn exec_with_timeout(program: &str, args: &[&str]) -> CmdOutcome {
         Ok(Err(err)) => CmdOutcome::Failed(err.to_string()),
         Err(_) => CmdOutcome::TimedOut,
     }
+}
+
+async fn exec_in_wsl(distro: &str, user: Option<&str>, script: &str) -> CmdOutcome {
+    let full_script = format!("{WSL_ENV_PREAMBLE}{script}");
+    let mut args: Vec<&str> = vec!["-d", distro];
+    if let Some(u) = user {
+        args.push("-u");
+        args.push(u);
+    }
+    args.extend_from_slice(&["-e", "bash", "-lc", &full_script]);
+    exec_with_timeout("wsl", &args).await
 }
 
 fn find_vswhere_path() -> String {
@@ -186,6 +201,40 @@ pub fn parse_wsl_status(success: bool, decoded: &str) -> DoctorCheckResult {
     }
 }
 
+pub fn parse_wsl_kernel_check(success: bool, decoded: &str) -> DoctorCheckResult {
+    if success {
+        if let Some(info) = parse_wsl_version(decoded) {
+            if info.supports_usb {
+                return DoctorCheckResult {
+                    id: "wsl_kernel".into(),
+                    title: "WSL Kernel (USB)".into(),
+                    status: DoctorStatus::Ok,
+                    detail: format!("Kernel {} supports USBIPD.", info.kernel_version),
+                    fix_action: None,
+                };
+            }
+            return DoctorCheckResult {
+                id: "wsl_kernel".into(),
+                title: "WSL Kernel (USB)".into(),
+                status: DoctorStatus::Warn,
+                detail: format!(
+                    "Kernel {} is too old for USB. Run wsl --update.",
+                    info.kernel_version
+                ),
+                fix_action: Some(DoctorFixAction::RunWslUpdate),
+            };
+        }
+    }
+
+    DoctorCheckResult {
+        id: "wsl_kernel".into(),
+        title: "WSL Kernel (USB)".into(),
+        status: DoctorStatus::Warn,
+        detail: "Could not read WSL kernel version. Run wsl --update.".into(),
+        fix_action: Some(DoctorFixAction::RunWslUpdate),
+    }
+}
+
 pub fn parse_wsl_distros(success: bool, decoded: &str) -> (DoctorCheckResult, Option<String>) {
     if !success || decoded.trim().is_empty() {
         return (
@@ -307,7 +356,7 @@ pub fn parse_usbipd_list(success: bool, stdout: &str) -> DoctorCheckResult {
     }
 
     let lower = stdout.to_ascii_lowercase();
-    if lower.contains("apple") || lower.contains("iphone") {
+    if lower.contains("05ac:") || lower.contains("apple") || lower.contains("iphone") {
         let attached = lower.contains("attached");
         return DoctorCheckResult {
             id: "usbipd_windows".into(),
@@ -349,7 +398,7 @@ pub fn parse_xtool_version(success: bool, stdout: &str, stderr: &str) -> DoctorC
     if success && !combined.trim().is_empty() && !lower.contains("not found") {
         return DoctorCheckResult {
             id: "xtool_wsl".into(),
-            title: "xtool (in WSL)".into(),
+            title: "xtool install".into(),
             status: DoctorStatus::Ok,
             detail: format!("Installed ({})", first_nonempty_line(combined)),
             fix_action: None,
@@ -358,7 +407,7 @@ pub fn parse_xtool_version(success: bool, stdout: &str, stderr: &str) -> DoctorC
 
     DoctorCheckResult {
         id: "xtool_wsl".into(),
-        title: "xtool (in WSL)".into(),
+        title: "xtool install".into(),
         status: DoctorStatus::Missing,
         detail: "xtool isn't installed inside WSL yet.".into(),
         fix_action: Some(DoctorFixAction::RunXtoolInstall),
@@ -485,6 +534,38 @@ async fn check_wsl_status() -> DoctorCheckResult {
     }
 }
 
+async fn check_wsl_kernel() -> DoctorCheckResult {
+    match exec_with_timeout("wsl", &["--version"]).await {
+        CmdOutcome::Finished {
+            success,
+            stdout,
+            stderr,
+        } => {
+            let decoded = if stdout.is_empty() {
+                decode_wsl_output(&stderr)
+            } else {
+                decode_wsl_output(&stdout)
+            };
+            parse_wsl_kernel_check(success, &decoded)
+        }
+        CmdOutcome::NotFound => parse_wsl_kernel_check(false, ""),
+        CmdOutcome::TimedOut => DoctorCheckResult {
+            id: "wsl_kernel".into(),
+            title: "WSL Kernel (USB)".into(),
+            status: DoctorStatus::Error,
+            detail: "Timed out checking wsl --version.".into(),
+            fix_action: Some(DoctorFixAction::RunWslUpdate),
+        },
+        CmdOutcome::Failed(err) => DoctorCheckResult {
+            id: "wsl_kernel".into(),
+            title: "WSL Kernel (USB)".into(),
+            status: DoctorStatus::Error,
+            detail: format!("Could not check WSL kernel: {err}"),
+            fix_action: Some(DoctorFixAction::RunWslUpdate),
+        },
+    }
+}
+
 async fn check_wsl_distros() -> (DoctorCheckResult, Option<String>) {
     match exec_with_timeout("wsl", &["-l", "-v"]).await {
         CmdOutcome::Finished {
@@ -517,7 +598,7 @@ async fn check_wsl_distros() -> (DoctorCheckResult, Option<String>) {
     }
 }
 
-async fn check_swift_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+async fn check_swift_wsl(target_distro: Option<&str>, user: Option<&str>) -> DoctorCheckResult {
     let Some(distro) = target_distro else {
         return needs_ubuntu_card(
             "swift_wsl",
@@ -526,12 +607,7 @@ async fn check_swift_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
         );
     };
 
-    match exec_with_timeout(
-        "wsl",
-        &["-d", distro, "-e", "bash", "-lc", "swift --version"],
-    )
-    .await
-    {
+    match exec_in_wsl(distro, user, "swift --version").await {
         CmdOutcome::Finished {
             success,
             stdout,
@@ -559,7 +635,7 @@ async fn check_swift_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
     }
 }
 
-async fn check_usbmuxd_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+async fn check_usbmuxd_wsl(target_distro: Option<&str>, user: Option<&str>) -> DoctorCheckResult {
     let Some(distro) = target_distro else {
         return needs_ubuntu_card(
             "usbmuxd_wsl",
@@ -568,7 +644,7 @@ async fn check_usbmuxd_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
         );
     };
 
-    match exec_with_timeout("wsl", &["-d", distro, "-e", "bash", "-lc", "which usbmuxd"]).await {
+    match exec_in_wsl(distro, user, "which usbmuxd").await {
         CmdOutcome::Finished {
             success, stdout, ..
         } => parse_usbmuxd(success, &String::from_utf8_lossy(&stdout)),
@@ -613,21 +689,16 @@ async fn check_usbipd_windows() -> DoctorCheckResult {
     }
 }
 
-async fn check_xtool_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+async fn check_xtool_wsl(target_distro: Option<&str>, user: Option<&str>) -> DoctorCheckResult {
     let Some(distro) = target_distro else {
         return needs_ubuntu_card(
             "xtool_wsl",
-            "xtool (in WSL)",
+            "xtool install",
             Some(DoctorFixAction::RunXtoolInstall),
         );
     };
 
-    match exec_with_timeout(
-        "wsl",
-        &["-d", distro, "-e", "bash", "-lc", "xtool --version"],
-    )
-    .await
-    {
+    match exec_in_wsl(distro, user, "xtool --version").await {
         CmdOutcome::Finished {
             success,
             stdout,
@@ -640,14 +711,14 @@ async fn check_xtool_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
         CmdOutcome::NotFound => parse_xtool_version(false, "", ""),
         CmdOutcome::TimedOut => DoctorCheckResult {
             id: "xtool_wsl".into(),
-            title: "xtool (in WSL)".into(),
+            title: "xtool install".into(),
             status: DoctorStatus::Error,
             detail: format!("Timed out checking xtool in {distro}."),
             fix_action: Some(DoctorFixAction::RunXtoolInstall),
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "xtool_wsl".into(),
-            title: "xtool (in WSL)".into(),
+            title: "xtool install".into(),
             status: DoctorStatus::Error,
             detail: format!("Could not check xtool in {distro}: {err}"),
             fix_action: Some(DoctorFixAction::RunXtoolInstall),
@@ -655,7 +726,7 @@ async fn check_xtool_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
     }
 }
 
-async fn check_ios_sdk(target_distro: Option<&str>) -> DoctorCheckResult {
+async fn check_ios_sdk(target_distro: Option<&str>, user: Option<&str>) -> DoctorCheckResult {
     let Some(distro) = target_distro else {
         return needs_ubuntu_card(
             "ios_sdk",
@@ -665,7 +736,7 @@ async fn check_ios_sdk(target_distro: Option<&str>) -> DoctorCheckResult {
     };
 
     let cmd = "xtool sdk list 2>/dev/null || ls ~/.xtool/SDK 2>/dev/null";
-    match exec_with_timeout("wsl", &["-d", distro, "-e", "bash", "-lc", cmd]).await {
+    match exec_in_wsl(distro, user, cmd).await {
         CmdOutcome::Finished {
             success, stdout, ..
         } => parse_ios_sdk(success, &String::from_utf8_lossy(&stdout)),
@@ -723,24 +794,26 @@ fn check_github_token() -> DoctorCheckResult {
 pub async fn run_all_checks(
     wsl_state: State<'_, WslState>,
 ) -> Result<Vec<DoctorCheckResult>, AppError> {
-    // Run Windows-side checks and distro discovery in parallel first.
-    let (swift_win, vs_bt, wsl_stat, (wsl_dist, target_distro), usbipd, gh_token) = tokio::join!(
+    let (swift_win, vs_bt, wsl_stat, wsl_kern, (wsl_dist, target_distro), usbipd, gh_token) = tokio::join!(
         check_swift_windows(),
         check_vs_build_tools(),
         check_wsl_status(),
+        check_wsl_kernel(),
         check_wsl_distros(),
         check_usbipd_windows(),
         tokio::task::spawn_blocking(check_github_token),
     );
 
     wsl_state.set_target(target_distro.clone());
+    let target_user = wsl_state.get_user();
 
     let target_ref = target_distro.as_deref();
+    let user_ref = target_user.as_deref();
     let (swift_wsl, usbmuxd, xtool, ios_sdk) = tokio::join!(
-        check_swift_wsl(target_ref),
-        check_usbmuxd_wsl(target_ref),
-        check_xtool_wsl(target_ref),
-        check_ios_sdk(target_ref),
+        check_swift_wsl(target_ref, user_ref),
+        check_usbmuxd_wsl(target_ref, user_ref),
+        check_xtool_wsl(target_ref, user_ref),
+        check_ios_sdk(target_ref, user_ref),
     );
 
     let github_result = gh_token.unwrap_or_else(|err| DoctorCheckResult {
@@ -755,6 +828,7 @@ pub async fn run_all_checks(
         swift_win,
         vs_bt,
         wsl_stat,
+        wsl_kern,
         wsl_dist,
         swift_wsl,
         usbmuxd,
@@ -770,10 +844,14 @@ pub async fn run_single_check(
     wsl_state: State<'_, WslState>,
     check_id: String,
 ) -> Result<DoctorCheckResult, AppError> {
+    let user = wsl_state.get_user();
+    let user_ref = user.as_deref();
+
     let result = match check_id.as_str() {
         "swift_windows" => check_swift_windows().await,
         "vs_build_tools" => check_vs_build_tools().await,
         "wsl_status" => check_wsl_status().await,
+        "wsl_kernel" => check_wsl_kernel().await,
         "wsl_distros" => {
             let (card, target) = check_wsl_distros().await;
             wsl_state.set_target(target);
@@ -781,20 +859,20 @@ pub async fn run_single_check(
         }
         "swift_wsl" => {
             let target = resolve_target_distro(&wsl_state).await;
-            check_swift_wsl(target.as_deref()).await
+            check_swift_wsl(target.as_deref(), user_ref).await
         }
         "usbmuxd_wsl" => {
             let target = resolve_target_distro(&wsl_state).await;
-            check_usbmuxd_wsl(target.as_deref()).await
+            check_usbmuxd_wsl(target.as_deref(), user_ref).await
         }
         "usbipd_windows" => check_usbipd_windows().await,
         "xtool_wsl" => {
             let target = resolve_target_distro(&wsl_state).await;
-            check_xtool_wsl(target.as_deref()).await
+            check_xtool_wsl(target.as_deref(), user_ref).await
         }
         "ios_sdk" => {
             let target = resolve_target_distro(&wsl_state).await;
-            check_ios_sdk(target.as_deref()).await
+            check_ios_sdk(target.as_deref(), user_ref).await
         }
         "github_token" => tokio::task::spawn_blocking(check_github_token)
             .await
@@ -869,6 +947,23 @@ mod tests {
 
         let missing = parse_wsl_status(false, "WSL is not installed.");
         assert_eq!(missing.status, DoctorStatus::Missing);
+    }
+
+    #[test]
+    fn parses_wsl_kernel_check_output() {
+        let ok = parse_wsl_kernel_check(
+            true,
+            "WSL version: 2.3.26.0\r\nKernel version: 5.15.167.4-1\r\n",
+        );
+        assert_eq!(ok.status, DoctorStatus::Ok);
+
+        let old =
+            parse_wsl_kernel_check(true, "Kernel version: 5.4.72-microsoft-standard-WSL2\r\n");
+        assert_eq!(old.status, DoctorStatus::Warn);
+        assert!(matches!(
+            old.fix_action,
+            Some(DoctorFixAction::RunWslUpdate)
+        ));
     }
 
     #[test]

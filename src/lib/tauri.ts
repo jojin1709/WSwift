@@ -47,6 +47,7 @@ export type DoctorStatus = "ok" | "warn" | "missing" | "error";
 export type DoctorFixAction =
   | { type: "openInstallGuide"; url: string; label: string }
   | { type: "runWslInstall" }
+  | { type: "runWslUpdate" }
   | { type: "runWslSwiftInstall" }
   | { type: "runUsbmuxdInstall" }
   | { type: "runXtoolInstall" }
@@ -61,6 +62,14 @@ export interface DoctorCheckResult {
   status: DoctorStatus;
   detail: string;
   fixAction: DoctorFixAction | null;
+}
+
+export interface UsbipDevice {
+  busid: string;
+  vidPid: string;
+  device: string;
+  state: string;
+  isApple: boolean;
 }
 
 export function isAppError(value: unknown): value is AppError {
@@ -116,6 +125,29 @@ export async function convertToWslPath(path: string): Promise<string> {
 
 export async function getTargetWslDistro(): Promise<string | null> {
   return invoke<string | null>("get_target_wsl_distro");
+}
+
+export async function getTargetWslUser(): Promise<string | null> {
+  return invoke<string | null>("get_target_wsl_user");
+}
+
+export async function setTargetWslUser(username: string): Promise<string> {
+  return invoke<string>("set_target_wsl_user", { username });
+}
+
+export async function createWslUser(
+  distro: string,
+  username: string
+): Promise<string> {
+  return invoke<string>("create_wsl_user", { distro, username });
+}
+
+export async function listUsbipdDevices(): Promise<UsbipDevice[]> {
+  return invoke<UsbipDevice[]>("list_usbipd_devices");
+}
+
+export async function attachUsbipdDevice(busid: string): Promise<string> {
+  return invoke<string>("attach_usbipd_device", { busid });
 }
 
 export async function pickXcodeXip(): Promise<string | null> {

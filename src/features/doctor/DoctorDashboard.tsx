@@ -76,6 +76,8 @@ function fixButtonLabel(action: DoctorFixAction): string {
       return action.label;
     case "runWslInstall":
       return "Install Ubuntu";
+    case "runWslUpdate":
+      return "Update WSL";
     case "runWslSwiftInstall":
       return "Install Swift 6.4";
     case "runUsbmuxdInstall":
@@ -144,17 +146,25 @@ export function DoctorDashboard({
             "Windows asks for administrator permission (UAC) because installing WSL2 / Ubuntu enables Linux virtualization components.",
           command: {
             program: "wsl",
-            args: ["--install", "-d", "Ubuntu-24.04"],
-            label: "wsl --install Ubuntu-24.04",
+            args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
+            label: "wsl --install Ubuntu-24.04 --no-launch",
+          },
+        });
+        return;
+      case "runWslUpdate":
+        setAdminPrompt({
+          title: "Update WSL2 kernel",
+          reason:
+            "Updating the WSL2 kernel enables USBIPD passthrough for iPhone connections and may request administrator permission (UAC).",
+          command: {
+            program: "wsl",
+            args: ["--update"],
+            label: "wsl --update",
           },
         });
         return;
       case "runWslSwiftInstall":
-        if (!targetDistro) {
-          onOpenWizard(0);
-          return;
-        }
-        onOpenWizard(1);
+        onOpenWizard(targetDistro ? 1 : 0);
         return;
       case "runUsbmuxdInstall":
         if (!targetDistro) {
@@ -177,11 +187,7 @@ export function DoctorDashboard({
         });
         return;
       case "runXtoolInstall":
-        if (!targetDistro) {
-          onOpenWizard(0);
-          return;
-        }
-        onOpenWizard(3);
+        onOpenWizard(targetDistro ? 3 : 0);
         return;
       case "selectXcodeXip":
         if (!targetDistro) {
@@ -191,16 +197,7 @@ export function DoctorDashboard({
         void onSelectXip();
         return;
       case "bindUsbip":
-        setAdminPrompt({
-          title: "List & share iPhone via USBIPD",
-          reason:
-            "Binding a USB device for WSL2 requires administrator privileges. First we'll list connected USB devices so you can check the iPhone's BUSID.",
-          command: {
-            program: "usbipd",
-            args: ["list"],
-            label: "usbipd list",
-          },
-        });
+        onOpenWizard(2);
         return;
       case "configureGithubToken":
         onOpenWizard(0);

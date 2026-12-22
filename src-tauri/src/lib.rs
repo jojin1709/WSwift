@@ -20,6 +20,11 @@ pub fn run() {
             commands::doctor::run_single_check,
             commands::wsl::convert_to_wsl_path,
             commands::wsl::get_target_wsl_distro,
+            commands::wsl::get_target_wsl_user,
+            commands::wsl::set_target_wsl_user,
+            commands::wsl::create_wsl_user,
+            commands::wsl::list_usbipd_devices,
+            commands::wsl::attach_usbipd_device,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WSwift");
