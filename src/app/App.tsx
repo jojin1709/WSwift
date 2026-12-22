@@ -1,29 +1,65 @@
-import { useCallback, useEffect, useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { ShieldAlert, Loader2 } from "lucide-react";
 import { Titlebar } from "./Titlebar";
 import { Rail, type NavPage } from "./Rail";
 import { Sidebar } from "./Sidebar";
-import { LogDrawer } from "./LogDrawer";
 import { DoctorDashboard } from "@/features/doctor/DoctorDashboard";
 import { SetupWizard } from "@/features/doctor/SetupWizard";
+import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
+  addProject,
   attachUsbipdDevice,
   convertToWslPath,
+  createProject,
   createWslUser,
+  getActiveProjectId,
   getTargetWslDistro,
   getTargetWslUser,
   isAppError,
+  listProjects,
   listUsbipdDevices,
+  onProjectFileChanged,
   openExternalUrl,
+  openInVsCode,
+  openProjectFolder,
   pickXcodeXip,
+  removeProject,
   runAllChecks,
   runSingleCheck,
+  setActiveProject,
+  type CreateProjectRequest,
   type DoctorCheckResult,
+  type Project,
+  type ProjectFileEvent,
   type StartRunRequest,
   type UsbipDevice,
 } from "@/lib/tauri";
+
+const LogDrawer = lazy(() =>
+  import("./LogDrawer").then((mod) => ({ default: mod.LogDrawer }))
+);
+const QuickEditor = lazy(() =>
+  import("@/features/editor/QuickEditor").then((mod) => ({
+    default: mod.QuickEditor,
+  }))
+);
+
+function PhasePlaceholder({
+  title,
+  detail,
+}: {
+  title: string;
+  detail: string;
+}) {
+  return (
+    <div className="glass-card flex max-w-lg flex-col gap-2 p-6">
+      <h1 className="text-base font-semibold text-[var(--color-text)]">{title}</h1>
+      <p className="text-xs leading-relaxed text-[var(--color-muted)]">{detail}</p>
+    </div>
+  );
+}
 
 export function App() {
   const [activePage, setActivePage] = useState<NavPage>("dashboard");
@@ -36,6 +72,10 @@ export function App() {
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [isCheckingAll, setIsCheckingAll] = useState(false);
   const [doctorError, setDoctorError] = useState<string | null>(null);
+
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [recentActivity, setRecentActivity] = useState<ProjectFileEvent[]>([]);
 
   const [usbipDevices, setUsbipDevices] = useState<UsbipDevice[]>([]);
   const [usbipLoading, setUsbipLoading] = useState(false);
@@ -60,6 +100,19 @@ export function App() {
     subscribe,
     getRunText,
   } = useRun();
+
+  const refreshProjects = useCallback(async () => {
+    try {
+      const [list, activeId] = await Promise.all([
+        listProjects(),
+        getActiveProjectId(),
+      ]);
+      setProjects(list);
+      setActiveProjectId(activeId && activeId.length > 0 ? activeId : list[0]?.id ?? null);
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
 
   const refreshTargetDistro = useCallback(async () => {
     try {
@@ -88,6 +141,26 @@ export function App() {
     } finally {
       setUsbipLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onProjectFileChanged((event) => {
+      if (!active) return;
+      setRecentActivity((prev) => [event, ...prev].slice(0, 12));
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
   const handleRecheckAll = useCallback(async () => {
@@ -136,6 +209,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     setIsCheckingAll(true);
+    void refreshProjects();
     runAllChecks()
       .then(async (results) => {
         if (!active) return;
@@ -144,7 +218,7 @@ export function App() {
         await refreshUsbip();
       })
       .catch(() => {
-        // Ignore outside Tauri runtime (e.g. plain Vite browser preview)
+        // Ignore outside Tauri runtime
       })
       .finally(() => {
         if (active) setIsCheckingAll(false);
@@ -152,7 +226,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [refreshTargetDistro, refreshUsbip]);
+  }, [refreshProjects, refreshTargetDistro, refreshUsbip]);
 
   const handleRunCommand = useCallback(
     async (request: StartRunRequest) => {
@@ -248,13 +322,79 @@ export function App() {
     [refreshUsbip]
   );
 
+  const handleAddProject = useCallback(
+    async (path: string) => {
+      const added = await addProject(path);
+      setProjects((prev) => [added, ...prev.filter((p) => p.id !== added.id)]);
+      setActiveProjectId(added.id);
+      setRecentActivity([]);
+    },
+    []
+  );
+
+  const handleCreateProject = useCallback(
+    async (request: CreateProjectRequest) => {
+      const created = await createProject(request);
+      setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+      setActiveProjectId(created.id);
+      setRecentActivity([]);
+    },
+    []
+  );
+
+  const handleSetActiveProject = useCallback(async (id: string) => {
+    const proj = await setActiveProject(id);
+    setActiveProjectId(proj.id);
+    setProjects((prev) =>
+      [proj, ...prev.filter((p) => p.id !== proj.id)].sort(
+        (a, b) => b.lastOpenedAt - a.lastOpenedAt
+      )
+    );
+    setRecentActivity([]);
+  }, []);
+
+  const handleRemoveProject = useCallback(
+    async (id: string) => {
+      await removeProject(id);
+      setProjects((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        if (activeProjectId === id) {
+          setActiveProjectId(next[0]?.id ?? null);
+          setRecentActivity([]);
+        }
+        return next;
+      });
+    },
+    [activeProjectId]
+  );
+
+  const handleOpenVsCode = useCallback(async (id: string) => {
+    try {
+      await openInVsCode(id);
+    } catch (err) {
+      setDoctorError(
+        isAppError(err) ? err.message : "Could not launch VS Code."
+      );
+    }
+  }, []);
+
+  const handleOpenFolder = useCallback(async (id: string) => {
+    try {
+      await openProjectFolder(id);
+    } catch (err) {
+      setDoctorError(
+        isAppError(err) ? err.message : "Could not open project folder."
+      );
+    }
+  }, []);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
   }, []);
 
   const handleOpenPalette = useCallback(() => {
-    // Command palette modal will be implemented in a later phase.
+    // Command palette modal will be implemented in Phase 6.
   }, []);
 
   const handleToggleLogs = useCallback(() => {
@@ -279,6 +419,11 @@ export function App() {
     onToggleSidebar: handleToggleSidebar,
   });
 
+  const activeProject =
+    activeProjectId === null
+      ? null
+      : projects.find((p) => p.id === activeProjectId) ?? null;
+
   const combinedError = doctorError ?? runError?.message ?? null;
 
   return (
@@ -290,43 +435,116 @@ export function App() {
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <main className="min-h-0 flex-1 overflow-auto p-6">
-            <DoctorDashboard
-              checks={checks}
-              targetDistro={targetDistro}
-              loadingIds={loadingIds}
-              isCheckingAll={isCheckingAll}
-              isStartingRun={isStarting}
-              errorMessage={combinedError}
-              onRecheckAll={() => void handleRecheckAll()}
-              onRecheckOne={(id) => void handleRecheckOne(id)}
-              onOpenWizard={handleOpenWizard}
-              onRunCommand={handleRunCommand}
-              onOpenUrl={handleOpenUrl}
-              onSelectXip={handleSelectXip}
-              onTestRun={handleTestRun}
-              onClearError={() => {
-                setDoctorError(null);
-                clearError();
-              }}
-            />
+            {activePage === "dashboard" && (
+              <DoctorDashboard
+                checks={checks}
+                targetDistro={targetDistro}
+                loadingIds={loadingIds}
+                isCheckingAll={isCheckingAll}
+                isStartingRun={isStarting}
+                errorMessage={combinedError}
+                projects={projects}
+                activeProject={activeProject}
+                recentActivity={recentActivity}
+                onSelectProject={(id) => void handleSetActiveProject(id)}
+                onOpenVsCode={(id) => void handleOpenVsCode(id)}
+                onOpenFolder={(id) => void handleOpenFolder(id)}
+                onOpenEditor={() => setActivePage("editor")}
+                onRecheckAll={() => void handleRecheckAll()}
+                onRecheckOne={(id) => void handleRecheckOne(id)}
+                onOpenWizard={handleOpenWizard}
+                onRunCommand={handleRunCommand}
+                onOpenUrl={handleOpenUrl}
+                onSelectXip={handleSelectXip}
+                onTestRun={handleTestRun}
+                onClearError={() => {
+                  setDoctorError(null);
+                  clearError();
+                }}
+              />
+            )}
+
+            {activePage === "projects" && (
+              <ProjectsPage
+                projects={projects}
+                activeProjectId={activeProjectId}
+                targetDistro={targetDistro}
+                onAddProject={handleAddProject}
+                onCreateProject={handleCreateProject}
+                onSetActive={handleSetActiveProject}
+                onRemoveProject={handleRemoveProject}
+                onOpenVsCode={handleOpenVsCode}
+                onOpenFolder={handleOpenFolder}
+                onOpenEditor={(id) => {
+                  void handleSetActiveProject(id);
+                  setActivePage("editor");
+                }}
+              />
+            )}
+
+            {activePage === "editor" && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-[var(--color-muted)]">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--color-amber)]" />
+                    Loading Monaco editor...
+                  </div>
+                }
+              >
+                <QuickEditor project={activeProject} />
+              </Suspense>
+            )}
+
+            {activePage === "build" && (
+              <PhasePlaceholder
+                title="Build & Run"
+                detail="Windows console builds and xtool iPhone installs will be wired in Phase 4."
+              />
+            )}
+            {activePage === "devices" && (
+              <PhasePlaceholder
+                title="Devices"
+                detail="Physical iPhone pairing and interactive xtool Apple ID login will arrive in Phase 4. You can manage USBIPD passthrough in the right sidebar today."
+              />
+            )}
+            {activePage === "cloud" && (
+              <PhasePlaceholder
+                title="Cloud Mac"
+                detail="GitHub Actions macOS builds and artifact downloads will arrive in Phase 5."
+              />
+            )}
+            {activePage === "settings" && (
+              <PhasePlaceholder
+                title="Settings"
+                detail={`Target WSL distro: ${targetDistro ?? "none"} · Linux user: ${targetUser ?? "default"}`}
+              />
+            )}
           </main>
 
-          <LogDrawer
-            open={logsOpen}
-            onToggle={handleToggleLogs}
-            runs={runs}
-            activeRun={activeRun}
-            activeRunId={activeRunId}
-            onSelectRun={(id) => {
-              setActiveRunId(id);
-              setLogsOpen(true);
-            }}
-            onCloseRun={closeRun}
-            onClearRun={clearRun}
-            onCancelRun={(id) => void cancelRun(id)}
-            getRunText={getRunText}
-            subscribe={subscribe}
-          />
+          <Suspense
+            fallback={
+              <div className="h-8 shrink-0 border-t border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-xs leading-8 text-[var(--color-muted)]">
+                Loading logs...
+              </div>
+            }
+          >
+            <LogDrawer
+              open={logsOpen}
+              onToggle={handleToggleLogs}
+              runs={runs}
+              activeRun={activeRun}
+              activeRunId={activeRunId}
+              onSelectRun={(id) => {
+                setActiveRunId(id);
+                setLogsOpen(true);
+              }}
+              onCloseRun={closeRun}
+              onClearRun={clearRun}
+              onCancelRun={(id) => void cancelRun(id)}
+              getRunText={getRunText}
+              subscribe={subscribe}
+            />
+          </Suspense>
         </div>
 
         {sidebarOpen && (

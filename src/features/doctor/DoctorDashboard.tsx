@@ -8,11 +8,16 @@ import {
   Play,
   Loader2,
   X,
+  FolderOpen,
+  Code2,
+  Activity,
 } from "lucide-react";
 import type {
   DoctorCheckResult,
   DoctorFixAction,
   DoctorStatus,
+  Project,
+  ProjectFileEvent,
   StartRunRequest,
 } from "@/lib/tauri";
 
@@ -23,6 +28,13 @@ interface DoctorDashboardProps {
   isCheckingAll: boolean;
   isStartingRun: boolean;
   errorMessage: string | null;
+  projects: Project[];
+  activeProject: Project | null;
+  recentActivity: ProjectFileEvent[];
+  onSelectProject: (id: string) => void;
+  onOpenVsCode: (id: string) => void;
+  onOpenFolder: (id: string) => void;
+  onOpenEditor: () => void;
   onRecheckAll: () => void;
   onRecheckOne: (id: string) => void;
   onOpenWizard: (initialStep?: number) => void;
@@ -39,7 +51,7 @@ interface AdminPrompt {
   command: StartRunRequest;
 }
 
-const OPTIONAL_CHECK_IDS = new Set(["swift_windows"]);
+const OPTIONAL_CHECK_IDS = new Set(["swift_windows", "github_token"]);
 
 function statusDotClass(status: DoctorStatus): string {
   switch (status) {
@@ -102,6 +114,13 @@ export function DoctorDashboard({
   isCheckingAll,
   isStartingRun,
   errorMessage,
+  projects,
+  activeProject,
+  recentActivity,
+  onSelectProject,
+  onOpenVsCode,
+  onOpenFolder,
+  onOpenEditor,
   onRecheckAll,
   onRecheckOne,
   onOpenWizard,
@@ -207,6 +226,64 @@ export function DoctorDashboard({
 
   return (
     <div className="flex flex-col gap-5">
+      {/* Hero Strip: Project Selector & Quick Buttons */}
+      <div className="glass-card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <label
+            htmlFor="active-project-select"
+            className="text-xs font-medium text-[var(--color-muted)]"
+          >
+            Project
+          </label>
+          <select
+            id="active-project-select"
+            value={activeProject?.id ?? ""}
+            onChange={(e) => e.target.value && onSelectProject(e.target.value)}
+            className="max-w-xs rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs text-[var(--color-text)]"
+          >
+            {projects.length === 0 ? (
+              <option value="">No projects yet</option>
+            ) : (
+              projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.kind})
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={() => activeProject && onOpenVsCode(activeProject.id)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+          >
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open in VS Code</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={() => activeProject && onOpenFolder(activeProject.id)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open folder</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={onOpenEditor}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+          >
+            <Code2 className="h-3.5 w-3.5 text-[var(--color-amber)]" aria-hidden="true" />
+            <span>Quick editor</span>
+          </button>
+        </div>
+      </div>
+
       {/* Header & Health Bar */}
       <div className="glass-card flex flex-col gap-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,15 +298,18 @@ export function DoctorDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isStartingRun}
-              onClick={onTestRun}
-              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Test run</span>
-            </button>
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                disabled={isStartingRun}
+                onClick={onTestRun}
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
+                title="Dev-only diagnostic ping"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Dev: Test run</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -264,7 +344,7 @@ export function DoctorDashboard({
                 : `${readyCount}/${totalCount} ready`}
               {totalCount > 0 && (
                 <span className="ml-2 font-normal text-[var(--color-muted)]">
-                  (required checks; Swift Windows is optional)
+                  (required checks; Swift Windows &amp; GitHub Token are optional)
                 </span>
               )}
             </span>
@@ -359,9 +439,7 @@ export function DoctorDashboard({
                     {check.fixAction.type === "selectXcodeXip" && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void onOpenUrl("https://xcodereleases.com/")
-                        }
+                        onClick={() => void onOpenUrl("https://xcodereleases.com/")}
                         className="inline-flex items-center gap-1 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)]"
                       >
                         <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -391,6 +469,35 @@ export function DoctorDashboard({
           );
         })}
       </div>
+
+      {/* Recent Activity Feed */}
+      <section className="glass-card p-4">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-text)]">
+          <Activity className="h-3.5 w-3.5 text-[var(--color-amber)]" aria-hidden="true" />
+          <span>Recent activity</span>
+        </div>
+        {recentActivity.length === 0 ? (
+          <p className="mt-2 text-xs text-[var(--color-muted)]">
+            {activeProject
+              ? `Watching ${activeProject.name} — save a file to see updates here.`
+              : "Select or create a project to watch file changes."}
+          </p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-1 font-mono text-[11px]">
+            {recentActivity.map((item, idx) => (
+              <li
+                key={`${item.projectId}-${item.path}-${idx}`}
+                className="flex items-center justify-between gap-2 text-[var(--color-muted)]"
+              >
+                <span className="truncate text-[var(--color-text)]">{item.path}</span>
+                <span className="shrink-0 rounded bg-white/5 px-1.5 py-0.5 text-[10px]">
+                  {item.kind}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* Admin Confirmation Modal */}
       {adminPrompt && (

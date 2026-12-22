@@ -72,6 +72,35 @@ export interface UsbipDevice {
   isApple: boolean;
 }
 
+export type ProjectKind = "ios-xtool" | "swift-package";
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  kind: ProjectKind;
+  createdAt: number;
+  lastOpenedAt: number;
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  parentDir: string;
+  template: ProjectKind;
+}
+
+export interface ProjectFileEvent {
+  projectId: string;
+  path: string;
+  kind: string;
+}
+
+export interface ProjectFileEntry {
+  name: string;
+  relativePath: string;
+  path: string;
+}
+
 export function isAppError(value: unknown): value is AppError {
   return (
     typeof value === "object" &&
@@ -107,6 +136,14 @@ export async function onRunExit(
   handler: (event: RunExitEvent) => void
 ): Promise<UnlistenFn> {
   return listen<RunExitEvent>("run:exit", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onProjectFileChanged(
+  handler: (event: ProjectFileEvent) => void
+): Promise<UnlistenFn> {
+  return listen<ProjectFileEvent>("project:file-changed", (event) => {
     handler(event.payload);
   });
 }
@@ -148,6 +185,70 @@ export async function listUsbipdDevices(): Promise<UsbipDevice[]> {
 
 export async function attachUsbipdDevice(busid: string): Promise<string> {
   return invoke<string>("attach_usbipd_device", { busid });
+}
+
+export async function listProjects(): Promise<Project[]> {
+  return invoke<Project[]>("list_projects");
+}
+
+export async function getActiveProjectId(): Promise<string | null> {
+  return invoke<string | null>("get_active_project_id");
+}
+
+export async function addProject(path: string): Promise<Project> {
+  return invoke<Project>("add_project", { path });
+}
+
+export async function removeProject(id: string): Promise<void> {
+  return invoke<void>("remove_project", { id });
+}
+
+export async function setActiveProject(id: string): Promise<Project> {
+  return invoke<Project>("set_active_project", { id });
+}
+
+export async function createProject(
+  request: CreateProjectRequest
+): Promise<Project> {
+  return invoke<Project>("create_project", { request });
+}
+
+export async function openInVsCode(projectId: string): Promise<void> {
+  return invoke<void>("open_in_vscode", { projectId });
+}
+
+export async function openProjectFolder(projectId: string): Promise<void> {
+  return invoke<void>("open_project_folder", { projectId });
+}
+
+export async function listProjectFiles(
+  projectId: string
+): Promise<ProjectFileEntry[]> {
+  return invoke<ProjectFileEntry[]>("list_project_files", { projectId });
+}
+
+export async function readProjectFile(
+  projectId: string,
+  path: string
+): Promise<string> {
+  return invoke<string>("read_project_file", { projectId, path });
+}
+
+export async function writeProjectFile(
+  projectId: string,
+  path: string,
+  content: string
+): Promise<void> {
+  return invoke<void>("write_project_file", { projectId, path, content });
+}
+
+export async function pickFolder(title = "Select folder"): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: true,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
 }
 
 export async function pickXcodeXip(): Promise<string | null> {
