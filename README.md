@@ -37,8 +37,10 @@
 - **Obsidian Amber Command Center** — Frameless dark desktop window (`#0B0D11` with `#F59E0B` amber accents), custom titlebar, collapsible log drawer, and keyboard-first navigation.
 - **Batched Async Process Streaming** — `tokio::process` runner with `CREATE_NO_WINDOW` (no console flashes), strict executable allowlist, batched `run:log` / `run:exit` events (50ms or 50 lines), and Windows process-tree cancellation (`taskkill /T /F /PID`).
 - **Live xterm.js Log Drawer** — Full ANSI color output, `@xterm/addon-fit`, drag-resize handle, per-run tabs, **Clear**, **Copy**, **Wrap**, **Auto-scroll lock**, and **Cancel**.
-- **Parallel Environment Doctor** — Runs 10 prerequisite checks in parallel with 8s timeouts (Windows Swift, VS C++ Build Tools via `vswhere`, UTF-16LE `wsl --status`, WSL distros, Swift in WSL, `usbmuxd`, `usbipd`, `xtool`, iOS SDK, and GitHub token in Windows Credential Manager).
-- **Guided 4-Step Setup Wizard** — Walks through WSL2 &amp; Ubuntu, Swift &amp; `usbmuxd`, USBIPD iPhone passthrough, and `xtool` + manual `Xcode.xip` selection with live log streaming and upfront UAC explanations.
+- **Parallel Environment Doctor** — Runs 11 prerequisite checks in parallel with 8s timeouts (Windows Swift, VS C++ Build Tools via `vswhere`, UTF-16LE `wsl --status`, WSL kernel USB check, WSL distros, Swift 6.4 in WSL, `usbmuxd`, `usbipd`, `xtool`, iOS SDK, and GitHub token in Windows Credential Manager).
+- **Guided 4-Step Setup Wizard** — Walks through Ubuntu-24.04 &amp; user setup, Swift 6.4 (`swiftly`), USBIPD iPhone passthrough, and `xtool` + manual `Xcode.xip` selection with live logs, elapsed timers, and upfront UAC explanations.
+- **Projects, Watcher &amp; Quick Editor** — Local SQLite (`rusqlite`) project registry, `xtool new` / `swift package init` templates, debounced `notify` file watcher (`project:file-changed`), and an offline lazy-loaded Monaco Swift editor (`Ctrl+S` save, dirty dot).
+- **Cloud Mac Builds (GitHub Actions)** — Stores your PAT in Windows Credential Manager (`keyring`), links or creates a private repo, commits `.github/workflows/wswift-ios.yml` (`macos-latest` + `xtool dev build --ipa`), dispatches, polls every 5s with backoff, and safely extracts `unsigned-ios-ipa` into `&lt;project&gt;/build/`.
 - **Security by Default** — No shell string interpolation (`Command::new` + args arrays only), strict Tauri v2 capability permissions, strict CSP (no remote scripts), and no stored Apple ID passwords or 2FA codes.
 
 ---
@@ -49,7 +51,7 @@
 | --- | --- | --- |
 | **iOS (Local)** | `xtool` inside **WSL2** (SwiftPM apps only, no `.xcodeproj`) | Needs Swift toolchain in WSL, `usbmuxd`, `usbipd-win`, and a one-time manual `Xcode.xip` download from Apple. Free Apple ID builds expire after **7 days**. |
 | **Windows (Local)** | Native Swift toolchain + VS C++ Build Tools | Plain Swift packages/console/Win32 only. **SwiftUI does not run natively on Windows.** |
-| **iOS (Cloud Mac)** | GitHub Actions `macos` runner *(Phase 5)* | Device-installable `.ipa` requires signing certificates; otherwise produces a simulator/unsigned artifact. |
+| **iOS (Cloud Mac)** | GitHub Actions `macos-latest` runner (`xtool dev build --ipa`) | Private repos use a **10x macOS minute multiplier**; public repos are free. Produces an **unsigned `.ipa`** unless signing secrets are configured. |
 
 ---
 
@@ -59,11 +61,11 @@
 | --- | --- | --- |
 | **Phase 0** | Tauri v2 scaffold, Obsidian Amber UI shell, frameless titlebar, strict CSP, `ARCHITECTURE.md` | Done |
 | **Phase 1** | Async Rust process runner, `useRun` hook, xterm.js log drawer, Vitest tests | Done |
-| **Phase 2** | Environment Doctor (10 parallel checks, UTF-16LE decoding, unit tests) &amp; 4-step Setup Wizard | Done |
-| **Phase 3** | Projects manager, SQLite persistence &amp; file watcher | Planned |
-| **Phase 4** | Local build &amp; real iPhone install via `xtool` | Planned |
-| **Phase 5** | Cloud Mac builds via GitHub Actions | Planned |
-| **Phase 6** | Polish, packaging &amp; release | Planned |
+| **Phase 2** | Environment Doctor (11 parallel checks, UTF-16LE decoding, unit tests) &amp; 4-step Setup Wizard | Done |
+| **Phase 3** | Projects manager, SQLite persistence, debounced file watcher &amp; lazy-loaded Monaco editor | Done |
+| **Phase 4** | Local build &amp; real iPhone install via `xtool` (blocked on `Xcode.xip` / device) | Planned |
+| **Phase 5** | Cloud Mac builds via GitHub Actions (PAT auth, workflow inject, poll, artifact unzip) | Done |
+| **Phase 6** | Command palette, Error Translator panel, polish, packaging &amp; release | Planned |
 
 ---
 
@@ -100,6 +102,7 @@ npm test
 | `Ctrl+K` | Open command palette *(planned)* |
 | `` Ctrl+` `` | Toggle bottom log drawer |
 | `Ctrl+B` | Toggle right status sidebar |
+| `Ctrl+S` | Save current file in Quick Editor |
 
 ---
 
@@ -117,11 +120,14 @@ flowchart LR
 | Directory | Responsibility |
 | --- | --- |
 | [`src/app`](src/app) | Frameless titlebar, left nav rail, right status sidebar, and xterm.js log drawer. |
-| [`src/features/doctor`](src/features/doctor) | Environment Doctor card grid, health bar, admin modal, and 4-step Setup Wizard. |
+| [`src/features/doctor`](src/features/doctor) | Environment Doctor card grid, health bar, hero strip, activity feed &amp; Setup Wizard. |
+| [`src/features/projects`](src/features/projects) | Projects page, New Project modal (`xtool new` / `swift package init`) &amp; actions. |
+| [`src/features/editor`](src/features/editor) | Offline lazy-loaded Monaco quick editor with Swift highlighting &amp; `Ctrl+S` save. |
+| [`src/features/cloud`](src/features/cloud) | Cloud Mac GitHub Actions page (PAT auth, repo link, live steps, artifact download). |
 | [`src/hooks`](src/hooks) | `useRun` streaming listener hook (+ Vitest tests) and `useShortcuts`. |
 | [`src/lib/tauri.ts`](src/lib/tauri.ts) | Single typed boundary for all Tauri `invoke`, `listen`, dialog, opener, and window APIs. |
 | [`src-tauri/src/commands`](src-tauri/src/commands) | `doctor`, `process`, `wsl`, `project`, and `github` command handlers. |
-| [`src-tauri/src/services`](src-tauri/src/services) | Async process runner with batching &amp; tree kill, plus stubs for `watcher`, `errors`, and `db`. |
+| [`src-tauri/src/services`](src-tauri/src/services) | Async process runner (UTF-16LE/CR streaming &amp; tree kill), SQLite `db`, and `notify` `watcher`. |
 
 ---
 
@@ -134,7 +140,8 @@ WSwift stands on the shoulders of these awesome open-source projects and communi
 - **[usbipd-win](https://github.com/dorssel/usbipd-win)** — USB/IP passthrough from Windows to WSL2 for connecting physical iPhones.
 - **[libimobiledevice](https://libimobiledevice.org)** &amp; **`usbmuxd`** — Open-source Apple device communication stack on Linux.
 - **[Tauri v2](https://v2.tauri.app)** &amp; **[Rust](https://www.rust-lang.org)** — Lightweight, secure desktop app shell and async backend.
-- **[xterm.js](https://xtermjs.org)** — Live ANSI terminal output in the bottom log drawer.
+- **[xterm.js](https://xtermjs.org)** &amp; **[Monaco Editor](https://microsoft.github.io/monaco-editor/)** — Live ANSI terminal output and offline Swift code editing.
+- **[rusqlite](https://github.com/rusqlite/rusqlite)**, **[notify](https://github.com/notify-rs/notify)**, **[reqwest](https://github.com/seanmonstar/reqwest)** &amp; **[zip](https://github.com/zip-rs/zip2)** — Local SQLite DB, file watching, GitHub API client, and artifact extraction.
 - **[React 19](https://react.dev)**, **[Vite](https://vite.dev)**, **[Tailwind CSS](https://tailwindcss.com)** &amp; **[Lucide Icons](https://lucide.dev)** — UI stack and iconography.
 - **Microsoft WSL2** &amp; **Ubuntu** — Linux environment on Windows.
 
