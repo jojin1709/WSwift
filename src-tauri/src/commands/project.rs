@@ -7,7 +7,7 @@ use tauri::{AppHandle, State};
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::commands::wsl::{windows_to_wsl_path, WslState};
+use crate::commands::wsl::{convert_windows_path_for_wsl, WslState};
 use crate::models::{AppError, CreateProjectRequest, Project, ProjectFileEntry, ProjectKind};
 use crate::services::db::{now_unix_secs, Database, SETTING_ACTIVE_PROJECT};
 use crate::services::watcher::{should_ignore_path, ProjectWatcher};
@@ -255,7 +255,8 @@ pub async fn create_project(
                     "Install and configure Ubuntu-24.04 in the Setup Wizard first.",
                 )
             })?;
-            let wsl_parent = windows_to_wsl_path(&parent.to_string_lossy())?;
+            let wsl_parent =
+                convert_windows_path_for_wsl(Some(&distro), &parent.to_string_lossy()).await?;
             let user = wsl_state.get_user();
 
             let script = format!("{WSL_ENV_PREAMBLE}cd \"$1\" && xtool new \"$2\" --skip-setup");

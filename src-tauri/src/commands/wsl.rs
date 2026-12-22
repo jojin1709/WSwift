@@ -298,34 +298,110 @@ pub fn parse_usbipd_devices(stdout: &str) -> Vec<UsbipDevice> {
     devices
 }
 
-/// Converts a Windows drive path (e.g. `C:\Users\me\Xcode.xip`) to a WSL mount path (`/mnt/c/Users/me/Xcode.xip`).
+/// Strips the Windows verbatim prefix (`\\?\`) added by `std::fs::canonicalize`.
+/// Converts `\\?\UNC\server\share` back to `\\server\share` so UNC checks catch it cleanly.
+pub fn strip_verbatim_prefix(path: &str) -> String {
+    let trimmed = path.trim().trim_matches('"');
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Converts a Windows drive path (e.g. `\\?\C:\Users\me\OneDrive\My App`) to a WSL mount path
+/// (`/mnt/c/Users/me/OneDrive/My App`). Rejects UNC/network paths with a clear error.
 pub fn windows_to_wsl_path(windows_path: &str) -> Result<String, AppError> {
-    let trimmed = windows_path.trim().trim_matches('"');
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/') {
+    let cleaned = strip_verbatim_prefix(windows_path);
+
+    if cleaned.is_empty() {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "Cannot convert an empty path to a WSL path.",
+        ));
+    }
+
+    if cleaned.starts_with(r"\\") || cleaned.starts_with("//") {
+        return Err(AppError::new(
+            "UNC_PATH_UNSUPPORTED",
+            format!(
+                "Network/UNC path '{cleaned}' is not supported by WSL. Choose a local folder on a drive like C:\\."
+            ),
+        ));
+    }
+
+    let bytes = cleaned.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
         let drive = (bytes[0] as char).to_ascii_lowercase();
-        let rest = trimmed[3..].replace('\\', "/");
+        let rest = cleaned[3..].replace('\\', "/");
         return Ok(format!("/mnt/{drive}/{rest}"));
     }
 
-    if trimmed.starts_with("/mnt/") {
-        return Ok(trimmed.to_string());
+    if cleaned.starts_with("/mnt/") {
+        return Ok(cleaned);
     }
 
     Err(AppError::new(
         "INVALID_PATH",
-        "Could not convert that file path into a WSL path.",
+        format!(
+            "Could not convert '{cleaned}' into a WSL path. Expected a local Windows drive path like C:\\folder."
+        ),
     )
-    .with_raw(trimmed.to_string()))
+    .with_raw(windows_path.to_string()))
 }
 
-// ---------------------------------------------------------------------------
-// Tauri commands
-// ---------------------------------------------------------------------------
+/// Converts a Windows path for WSL by preferring `wsl -d <distro> -e wslpath -a -u <path>`
+/// and falling back to manual conversion (`windows_to_wsl_path`).
+pub async fn convert_windows_path_for_wsl(
+    distro: Option<&str>,
+    windows_path: &str,
+) -> Result<String, AppError> {
+    let cleaned = strip_verbatim_prefix(windows_path);
+
+    if cleaned.starts_with(r"\\") || cleaned.starts_with("//") {
+        return Err(AppError::new(
+            "UNC_PATH_UNSUPPORTED",
+            format!(
+                "Network/UNC path '{cleaned}' is not supported by WSL. Choose a local folder on a drive like C:\\."
+            ),
+        ));
+    }
+
+    if let Some(d) = distro {
+        let mut cmd = Command::new("wsl");
+        cmd.args(["-d", d, "-e", "wslpath", "-a", "-u", &cleaned])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        if let Ok(output) = cmd.output().await {
+            if output.status.success() {
+                let converted = decode_wsl_output(&output.stdout).trim().to_string();
+                if !converted.is_empty() {
+                    return Ok(converted);
+                }
+            }
+        }
+    }
+
+    windows_to_wsl_path(&cleaned)
+}
 
 #[tauri::command]
-pub fn convert_to_wsl_path(path: String) -> Result<String, AppError> {
-    windows_to_wsl_path(&path)
+pub async fn convert_to_wsl_path(
+    wsl_state: State<'_, WslState>,
+    path: String,
+) -> Result<String, AppError> {
+    let distro = wsl_state.get_target();
+    convert_windows_path_for_wsl(distro.as_deref(), &path).await
 }
 
 #[tauri::command]
@@ -755,10 +831,34 @@ mod tests {
             windows_to_wsl_path(r"C:\Users\jojin\Downloads\Xcode_16.xip").unwrap(),
             "/mnt/c/Users/jojin/Downloads/Xcode_16.xip"
         );
+        // Verbatim prefix added by std::fs::canonicalize + spaces (e.g. OneDrive)
+        assert_eq!(
+            windows_to_wsl_path(r"\\?\C:\Users\jojin\OneDrive\Desktop\My App").unwrap(),
+            "/mnt/c/Users/jojin/OneDrive/Desktop/My App"
+        );
+        // Lowercase drive letter + spaces
+        assert_eq!(
+            windows_to_wsl_path(r"d:\Swift Projects\Demo").unwrap(),
+            "/mnt/d/Swift Projects/Demo"
+        );
+        // Forward slashes
         assert_eq!(
             windows_to_wsl_path("D:/SDKs/Xcode.xip").unwrap(),
             "/mnt/d/SDKs/Xcode.xip"
         );
-        assert!(windows_to_wsl_path("relative/path.xip").is_err());
+        // UNC / network paths rejected with clear message
+        let unc_err = windows_to_wsl_path(r"\\server\share\proj").unwrap_err();
+        assert_eq!(unc_err.code, "UNC_PATH_UNSUPPORTED");
+        assert!(unc_err.message.contains("UNC"));
+
+        let verbatim_unc = windows_to_wsl_path(r"\\?\UNC\server\share\proj").unwrap_err();
+        assert_eq!(verbatim_unc.code, "UNC_PATH_UNSUPPORTED");
+
+        let slash_unc = windows_to_wsl_path("//server/share/proj").unwrap_err();
+        assert_eq!(slash_unc.code, "UNC_PATH_UNSUPPORTED");
+
+        // Relative path rejected with actual input shown
+        let rel_err = windows_to_wsl_path("relative/path.xip").unwrap_err();
+        assert!(rel_err.message.contains("relative/path.xip"));
     }
 }
