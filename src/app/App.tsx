@@ -76,6 +76,46 @@ function newLocalId(prefix: string): string {
   return `${prefix}-${uuid}`;
 }
 
+/** Final summary text persisted in the runs table for a cloud build, so a
+ * past run opened from Build history shows its steps/URL/artifact instead
+ * of an empty log. Git/API error text passed in here is already redacted
+ * by the Rust backend. */
+function cloudRunSummary(args: {
+  projectName: string;
+  status: string;
+  startedAtMs: number;
+  htmlUrl?: string | null;
+  steps?: { name: string; status: string; conclusion: string | null }[];
+  artifact?: CloudArtifactResult | null;
+  errorText?: string | null;
+}): string {
+  const durationSecs = Math.max(0, Math.round((Date.now() - args.startedAtMs) / 1000));
+  const lines = [
+    `Cloud Mac build — ${args.projectName}`,
+    `Status: ${args.status}`,
+    `Duration: ${durationSecs}s`,
+  ];
+  if (args.htmlUrl) lines.push(`GitHub run: ${args.htmlUrl}`);
+  if (args.steps && args.steps.length > 0) {
+    lines.push("", "Steps:");
+    for (const step of args.steps) {
+      lines.push(`- ${step.name}: ${step.conclusion ?? step.status}`);
+    }
+  }
+  if (args.artifact) {
+    lines.push(
+      "",
+      `Artifact: ${args.artifact.artifactName} (unsigned IPA)`,
+      `Output: ${args.artifact.outputDir}`
+    );
+    for (const file of args.artifact.extractedFiles) lines.push(`- ${file}`);
+  }
+  if (args.errorText && args.errorText.trim().length > 0) {
+    lines.push("", "Error:", args.errorText.trim());
+  }
+  return lines.join("\n");
+}
+
 function PhasePlaceholder({
   title,
   detail,
@@ -244,20 +284,30 @@ export function App() {
       if (inMemory) {
         setActiveRunId(inMemory.runId);
       } else {
-        const lines = [
-          entry.label || entry.kind,
-          `Type: ${entry.kind}`,
-          `Status: ${entry.status}${entry.exitCode !== null ? ` (exit ${entry.exitCode})` : ""}`,
-          `Started: ${new Date(entry.startedAt * 1000).toLocaleString()}`,
-          entry.durationSecs !== null ? `Duration: ${entry.durationSecs}s` : "Duration: —",
-        ];
-        if (entry.url) lines.push(`GitHub: ${entry.url}`);
-        lines.push(
-          "",
-          "Full log output from a previous session isn't stored locally. " +
-            "Runs started in this session open their live logs instead."
-        );
-        appendLogRun(entry.label || "Run", lines.join("\n"));
+        // Past run: show its stored summary log when one was saved,
+        // otherwise say so plainly (with the GitHub URL when there is one).
+        // The tab's status/exit code always come from the stored row.
+        const storedLog = entry.logText?.trim();
+        let text: string;
+        if (storedLog) {
+          text = entry.logText ?? "";
+        } else {
+          const lines = [
+            entry.label || entry.kind,
+            `Type: ${entry.kind}`,
+            `Status: ${entry.status}${entry.exitCode !== null ? ` (exit ${entry.exitCode})` : ""}`,
+            `Started: ${new Date(entry.startedAt * 1000).toLocaleString()}`,
+            entry.durationSecs !== null ? `Duration: ${entry.durationSecs}s` : "Duration: —",
+            "",
+            "No detailed log was saved for this run",
+          ];
+          if (entry.url) lines.push(`GitHub run: ${entry.url}`);
+          text = lines.join("\n");
+        }
+        appendLogRun(entry.label || "Run", text, {
+          historyStatus: entry.status,
+          exitCode: entry.exitCode,
+        });
       }
       setLogsOpen(true);
     },
@@ -556,7 +606,9 @@ export function App() {
     });
     setCloudStatusMsg("Injecting wswift-ios.yml and pushing to GitHub...");
     const historyId = newLocalId("cloud");
+    const startedAtMs = Date.now();
     let lastHtmlUrl: string | null = null;
+    let lastSteps: CloudRunStatus["steps"] = [];
     const projectName =
       projects.find((p) => p.id === activeProjectId)?.name ?? "project";
     try {
@@ -577,6 +629,11 @@ export function App() {
           status: "cancelled",
           exitCode: null,
           url: null,
+          logText: cloudRunSummary({
+            projectName,
+            status: "cancelled",
+            startedAtMs,
+          }),
         }).catch(() => {});
         setCloudStatusMsg("Cloud build cancelled before dispatch.");
         pushToast({
@@ -598,6 +655,13 @@ export function App() {
             status: "cancelled",
             exitCode: null,
             url: lastHtmlUrl,
+            logText: cloudRunSummary({
+              projectName,
+              status: "cancelled",
+              startedAtMs,
+              htmlUrl: lastHtmlUrl,
+              steps: lastSteps,
+            }),
           }).catch(() => {});
           setCloudStatusMsg(
             "Cloud build cancelled. Stopped watching this run locally; check GitHub for its final state."
@@ -611,6 +675,7 @@ export function App() {
         }
         const status = await pollCloudRun(activeProjectId, runId);
         if (status.htmlUrl) lastHtmlUrl = status.htmlUrl;
+        lastSteps = status.steps;
         setCloudRun(status);
         setProjects((prev) =>
           prev.map((p) =>
@@ -635,6 +700,14 @@ export function App() {
               status: "success",
               exitCode: 0,
               url: status.htmlUrl || null,
+              logText: cloudRunSummary({
+                projectName,
+                status: "success",
+                startedAtMs,
+                htmlUrl: status.htmlUrl || null,
+                steps: status.steps,
+                artifact: downloaded,
+              }),
             }).catch(() => {});
             setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
             pushToast({
@@ -658,8 +731,19 @@ export function App() {
               status: "failed",
               exitCode: null,
               url: status.htmlUrl || null,
+              logText: cloudRunSummary({
+                projectName,
+                status: "failed",
+                startedAtMs,
+                htmlUrl: status.htmlUrl || null,
+                steps: status.steps,
+                errorText: failedMsg,
+              }),
             }).catch(() => {});
-            appendLogRun("Cloud Mac build failed", failedMsg);
+            appendLogRun("Cloud Mac build failed", failedMsg, {
+              historyStatus: "failed",
+              exitCode: null,
+            });
             pushToast({ kind: "error", title: "Build failed", message: failedMsg });
             setLogsOpen(true);
           }
@@ -687,8 +771,19 @@ export function App() {
         status: "failed",
         exitCode: null,
         url: lastHtmlUrl,
+        logText: cloudRunSummary({
+          projectName,
+          status: "failed",
+          startedAtMs,
+          htmlUrl: lastHtmlUrl,
+          steps: lastSteps,
+          errorText: detail,
+        }),
       }).catch(() => {});
-      appendLogRun("Cloud Mac build failed", detail);
+      appendLogRun("Cloud Mac build failed", detail, {
+        historyStatus: "failed",
+        exitCode: null,
+      });
       pushToast({ kind: "error", title: "Build failed", message: detail });
       setLogsOpen(true);
     } finally {

@@ -54,6 +54,7 @@ pub fn finish_run_history(
         request.exit_code,
         now_unix_secs(),
         request.url.as_deref(),
+        request.log_text.as_deref(),
     )
 }
 

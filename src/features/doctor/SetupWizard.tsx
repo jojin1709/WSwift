@@ -21,7 +21,7 @@ import {
   type UsbipDevice,
 } from "@/lib/tauri";
 import { ErrorPanel } from "@/components/ErrorPanel";
-import type { RunRecord } from "@/hooks/useRun";
+import { shouldShowErrorPanel, type RunRecord } from "@/hooks/useRun";
 
 interface SetupWizardProps {
   open: boolean;
@@ -324,8 +324,10 @@ export function SetupWizard({
           {/* Failed wizard run -> Error Translator "Fix it" panel */}
           {runStartedHere &&
             activeRun &&
-            activeRun.status === "exited" &&
-            activeRun.exitCode !== 0 && (
+            shouldShowErrorPanel(
+              activeRun,
+              activeRun.chunks.flatMap((chunk) => chunk.lines).join("\n")
+            ) && (
               <ErrorPanel
                 error={{
                   code: "RUN_FAILED",

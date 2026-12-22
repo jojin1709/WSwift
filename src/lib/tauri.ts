@@ -58,6 +58,7 @@ export interface RunHistoryEntry {
   endedAt: number | null;
   durationSecs: number | null;
   url: string | null;
+  logText: string | null;
 }
 
 export interface RecordRunRequest {
@@ -72,6 +73,7 @@ export interface FinishRunRequest {
   status: string;
   exitCode: number | null;
   url: string | null;
+  logText: string | null;
 }
 
 export interface StartRunResponse {

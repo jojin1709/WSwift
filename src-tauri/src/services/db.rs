@@ -113,6 +113,7 @@ impl Database {
         for sql in [
             "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE runs ADD COLUMN url TEXT",
+            "ALTER TABLE runs ADD COLUMN log_text TEXT",
         ] {
             let _ = conn.execute(sql, []);
         }
@@ -375,6 +376,7 @@ impl Database {
         exit_code: Option<i32>,
         ended_at: i64,
         url: Option<&str>,
+        log_text: Option<&str>,
     ) -> Result<(), AppError> {
         let conn = self
             .conn
@@ -384,9 +386,10 @@ impl Database {
             .execute(
                 "UPDATE runs
                  SET status = ?2, exit_code = ?3, ended_at = ?4,
-                     url = COALESCE(?5, url)
+                     url = COALESCE(?5, url),
+                     log_text = COALESCE(?6, log_text)
                  WHERE id = ?1",
-                params![id, status, exit_code, ended_at, url],
+                params![id, status, exit_code, ended_at, url, log_text],
             )
             .map_err(|err| {
                 AppError::new("DB_WRITE_FAILED", "Could not finish run history.")
@@ -394,9 +397,9 @@ impl Database {
             })?;
         if updated == 0 {
             conn.execute(
-                "INSERT INTO runs (id, project_id, kind, label, status, exit_code, started_at, ended_at, url)
-                 VALUES (?1, NULL, 'run', '', ?2, ?3, ?4, ?4, ?5)",
-                params![id, status, exit_code, ended_at, url],
+                "INSERT INTO runs (id, project_id, kind, label, status, exit_code, started_at, ended_at, url, log_text)
+                 VALUES (?1, NULL, 'run', '', ?2, ?3, ?4, ?4, ?5, ?6)",
+                params![id, status, exit_code, ended_at, url, log_text],
             )
             .map_err(|err| {
                 AppError::new("DB_WRITE_FAILED", "Could not finish run history.")
@@ -421,7 +424,7 @@ impl Database {
             .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, project_id, kind, label, status, exit_code, started_at, ended_at, url
+                "SELECT id, project_id, kind, label, status, exit_code, started_at, ended_at, url, log_text
                  FROM runs
                  ORDER BY started_at DESC, id DESC
                  LIMIT 1000",
@@ -445,6 +448,7 @@ impl Database {
                     ended_at,
                     duration_secs: ended_at.map(|end| end.saturating_sub(started_at)),
                     url: row.get(8)?,
+                    log_text: row.get(9)?,
                 })
             })
             .map_err(|err| {
@@ -589,9 +593,10 @@ mod tests {
             Some(0),
             1_600,
             Some("https://github.com/o/r/actions/runs/42"),
+            Some("Cloud Mac build summary\nArtifact: build/app.ipa"),
         )
         .unwrap();
-        db.finish_run("r-wiz-1", "failed", Some(1), 2_300, None)
+        db.finish_run("r-wiz-1", "failed", Some(1), 2_300, None, None)
             .unwrap();
 
         // Newest first + duration derived from ended-started.
@@ -605,6 +610,10 @@ mod tests {
             Some("https://github.com/o/r/actions/runs/42")
         );
         assert_eq!(cloud.label, "Cloud Mac build");
+        assert_eq!(
+            cloud.log_text.as_deref(),
+            Some("Cloud Mac build summary\nArtifact: build/app.ipa")
+        );
 
         // Filters by kind / status / project.
         assert_eq!(
@@ -628,8 +637,15 @@ mod tests {
     #[test]
     fn finish_run_without_start_still_records_history() {
         let db = Database::open_in_memory().unwrap();
-        db.finish_run("orphan", "failed", Some(128), 5_000, None)
-            .unwrap();
+        db.finish_run(
+            "orphan",
+            "failed",
+            Some(128),
+            5_000,
+            None,
+            Some("git failed"),
+        )
+        .unwrap();
         let entries = db.list_runs(None, None, None, 10).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, "orphan");

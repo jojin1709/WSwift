@@ -98,6 +98,7 @@ pub struct RunHistoryEntry {
     pub ended_at: Option<i64>,
     pub duration_secs: Option<i64>,
     pub url: Option<String>,
+    pub log_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +117,7 @@ pub struct FinishRunRequest {
     pub status: String,
     pub exit_code: Option<i32>,
     pub url: Option<String>,
+    pub log_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

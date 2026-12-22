@@ -45,6 +45,45 @@ export interface RunRecord {
   startedAt: number;
   finishedAt: number | null;
   chunks: RunLogChunk[];
+  /** Stored history status for synthetic tabs opened from past runs
+   * ("success" | "failed" | "cancelled" | "running"). When present it is
+   * authoritative for the tab colour and the Fix-it panel visibility. */
+  historyStatus?: string;
+}
+
+export type RunTabStatus = "running" | "success" | "failed" | "cancelled";
+
+/** Maps a run record to its tab status. A stored history status (from the
+ * runs table) always wins; live runs fall back to status + exit code.
+ * A successful stored run is "success" even when its exit code is null. */
+export function getRunTabStatus(
+  run: Pick<RunRecord, "status" | "exitCode" | "historyStatus">
+): RunTabStatus {
+  switch (run.historyStatus) {
+    case "success":
+      return "success";
+    case "failed":
+      return "failed";
+    case "cancelled":
+      return "cancelled";
+    case "running":
+      return "running";
+  }
+  if (run.status === "running") return "running";
+  if (run.status === "cancelled") return "cancelled";
+  return run.exitCode === 0 ? "success" : "failed";
+}
+
+/** The Fix-it panel shows only for failed runs that have error text. */
+export function shouldShowErrorPanel(
+  run: Pick<RunRecord, "status" | "exitCode" | "historyStatus">,
+  errorText: string | null | undefined
+): boolean {
+  return (
+    getRunTabStatus(run) === "failed" &&
+    typeof errorText === "string" &&
+    errorText.trim().length > 0
+  );
 }
 
 export interface RunStreamSubscriber {
@@ -66,7 +105,11 @@ export interface UseRunResult {
   clearError: () => void;
   subscribe: (subscriber: RunStreamSubscriber) => () => void;
   getRunText: (runId: string) => string;
-  appendLogRun: (label: string, text: string) => string;
+  appendLogRun: (
+    label: string,
+    text: string,
+    result?: { historyStatus?: string; exitCode?: number | null }
+  ) => string;
 }
 
 function toAppError(err: unknown, fallbackMessage: string): AppError {
@@ -142,6 +185,7 @@ export function useRun(): UseRunResult {
         status,
         exitCode: event.code,
         url: null,
+        logText: null,
       });
       const now = Date.now();
       setRuns((prev) =>
@@ -249,26 +293,37 @@ export function useRun(): UseRunResult {
   }, []);
 
   /** Records output from a direct IPC call (e.g. a failed git push) as a
-   * finished run so it appears in the log drawer alongside streamed runs. */
-  const appendLogRun = useCallback((label: string, text: string): string => {
-    const runId =
-      typeof globalThis.crypto?.randomUUID === "function"
-        ? globalThis.crypto.randomUUID()
-        : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const now = Date.now();
-    const record: RunRecord = {
-      runId,
-      label,
-      status: "exited",
-      exitCode: null,
-      startedAt: now,
-      finishedAt: now,
-      chunks: [{ stream: "stderr", lines: text.split("\n") }],
-    };
-    setRuns((prev) => [...prev, record]);
-    setActiveRunId(runId);
-    return runId;
-  }, []);
+   * finished run so it appears in the log drawer alongside streamed runs.
+   * Callers that know the outcome (e.g. opening a past run from history)
+   * must pass its stored `historyStatus`/`exitCode` — the tab colour and
+   * Fix-it panel come from those, never from a guessed default. */
+  const appendLogRun = useCallback(
+    (
+      label: string,
+      text: string,
+      result?: { historyStatus?: string; exitCode?: number | null }
+    ): string => {
+      const runId =
+        typeof globalThis.crypto?.randomUUID === "function"
+          ? globalThis.crypto.randomUUID()
+          : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const now = Date.now();
+      const record: RunRecord = {
+        runId,
+        label,
+        status: result?.historyStatus === "cancelled" ? "cancelled" : "exited",
+        exitCode: result?.exitCode ?? null,
+        startedAt: now,
+        finishedAt: now,
+        chunks: [{ stream: "stderr", lines: text.split("\n") }],
+        historyStatus: result?.historyStatus,
+      };
+      setRuns((prev) => [...prev, record]);
+      setActiveRunId(runId);
+      return runId;
+    },
+    []
+  );
 
   const getRunText = useCallback((runId: string): string => {
     const run = runsRef.current.find((r) => r.runId === runId);

@@ -12,7 +12,13 @@ import {
   ArrowDownToLine,
   X,
 } from "lucide-react";
-import type { RunLogChunk, RunRecord, RunStreamSubscriber } from "@/hooks/useRun";
+import {
+  getRunTabStatus,
+  shouldShowErrorPanel,
+  type RunLogChunk,
+  type RunRecord,
+  type RunStreamSubscriber,
+} from "@/hooks/useRun";
 import { ErrorPanel } from "@/components/ErrorPanel";
 
 interface LogDrawerProps {
@@ -42,21 +48,29 @@ function formatChunkForTerminal(chunk: RunLogChunk): string {
 }
 
 function statusDotClass(run: RunRecord): string {
-  if (run.status === "running") {
-    return "bg-[var(--color-amber)] animate-pulse";
+  switch (getRunTabStatus(run)) {
+    case "running":
+      return "bg-[var(--color-amber)] animate-pulse";
+    case "success":
+      return "bg-[var(--color-ok)]";
+    case "cancelled":
+      return "bg-[var(--color-muted)]";
+    default:
+      return "bg-[var(--color-error)]";
   }
-  if (run.status === "cancelled") {
-    return "bg-[var(--color-muted)]";
-  }
-  return run.exitCode === 0 ? "bg-[var(--color-ok)]" : "bg-[var(--color-error)]";
 }
 
 function statusTitle(run: RunRecord): string {
-  if (run.status === "running") return "Running";
-  if (run.status === "cancelled") return "Cancelled";
-  return run.exitCode === 0
-    ? "Exited with code 0"
-    : `Exited with code ${run.exitCode ?? "unknown"}`;
+  switch (getRunTabStatus(run)) {
+    case "running":
+      return "Running";
+    case "success":
+      return "Succeeded";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return `Failed (exit code ${run.exitCode ?? "unknown"})`;
+  }
 }
 
 function formatElapsed(startedAt: number, now: number): string {
@@ -451,8 +465,7 @@ export function LogDrawer({
       {/* Failed run -> Error Translator "Fix it" panel (raw logs stay in xterm below) */}
       {open &&
         activeRun &&
-        activeRun.status === "exited" &&
-        activeRun.exitCode !== 0 && (
+        shouldShowErrorPanel(activeRun, getRunText(activeRun.runId)) && (
           <div className="max-h-44 shrink-0 overflow-y-auto border-t border-[var(--color-border)] px-3 py-2">
             <ErrorPanel
               error={{

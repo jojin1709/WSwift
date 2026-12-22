@@ -35,7 +35,7 @@ vi.mock("@/lib/tauri", () => ({
   },
 }));
 
-import { useRun } from "./useRun";
+import { getRunTabStatus, shouldShowErrorPanel, useRun } from "./useRun";
 
 describe("useRun", () => {
   beforeEach(() => {
@@ -206,6 +206,69 @@ describe("useRun", () => {
     expect(result.current.getRunText(runId)).toBe(
       "git push failed with exit code 128\nfatal: Authentication failed"
     );
+  });
+
+  it("maps stored history status to the correct tab status", () => {
+    // Regression: a successful past run opened from Build history showed a
+    // red "failed (exit code unknown)" tab because its exit code was null.
+    expect(
+      getRunTabStatus({ status: "exited", exitCode: null, historyStatus: "success" })
+    ).toBe("success");
+    expect(
+      getRunTabStatus({ status: "exited", exitCode: 0, historyStatus: "success" })
+    ).toBe("success");
+    expect(
+      getRunTabStatus({ status: "cancelled", exitCode: null, historyStatus: "cancelled" })
+    ).toBe("cancelled");
+    expect(
+      getRunTabStatus({ status: "exited", exitCode: 128, historyStatus: "failed" })
+    ).toBe("failed");
+    expect(
+      getRunTabStatus({ status: "exited", exitCode: null, historyStatus: "failed" })
+    ).toBe("failed");
+
+    // Live runs without a stored status fall back to the exit code.
+    expect(getRunTabStatus({ status: "running", exitCode: null })).toBe("running");
+    expect(getRunTabStatus({ status: "exited", exitCode: 0 })).toBe("success");
+    expect(getRunTabStatus({ status: "exited", exitCode: 1 })).toBe("failed");
+    expect(getRunTabStatus({ status: "cancelled", exitCode: null })).toBe("cancelled");
+  });
+
+  it("shows the Fix-it panel only for failed runs with error text", () => {
+    const success = { status: "exited" as const, exitCode: null, historyStatus: "success" };
+    const cancelled = { status: "cancelled" as const, exitCode: null, historyStatus: "cancelled" };
+    const failed = { status: "exited" as const, exitCode: 128, historyStatus: "failed" };
+
+    expect(shouldShowErrorPanel(success, "fatal: something")).toBe(false);
+    expect(shouldShowErrorPanel(cancelled, "fatal: something")).toBe(false);
+    expect(shouldShowErrorPanel(failed, "fatal: Authentication failed")).toBe(true);
+    expect(shouldShowErrorPanel(failed, "")).toBe(false);
+    expect(shouldShowErrorPanel(failed, "   \n ")).toBe(false);
+    expect(shouldShowErrorPanel(failed, null)).toBe(false);
+    expect(shouldShowErrorPanel(failed, undefined)).toBe(false);
+    // Live (non-history) runs follow the same rule.
+    expect(shouldShowErrorPanel({ status: "exited", exitCode: 1 }, "boom")).toBe(true);
+    expect(shouldShowErrorPanel({ status: "exited", exitCode: 0 }, "boom")).toBe(false);
+  });
+
+  it("appends a past successful run with its stored status and exit code", async () => {
+    const { result } = renderHook(() => useRun());
+
+    let runId = "";
+    act(() => {
+      runId = result.current.appendLogRun(
+        "Cloud Mac build — MyApp",
+        "Cloud Mac build — MyApp\nStatus: success",
+        { historyStatus: "success", exitCode: 0 }
+      );
+    });
+
+    const record = result.current.runs.find((r) => r.runId === runId);
+    expect(record).toBeDefined();
+    expect(record?.historyStatus).toBe("success");
+    expect(record?.exitCode).toBe(0);
+    expect(record && getRunTabStatus(record)).toBe("success");
+    expect(record && shouldShowErrorPanel(record, result.current.getRunText(runId))).toBe(false);
   });
 
   it("cleans up event listeners on unmount", async () => {
