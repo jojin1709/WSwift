@@ -7,6 +7,7 @@ import { DoctorDashboard } from "@/features/doctor/DoctorDashboard";
 import { SetupWizard } from "@/features/doctor/SetupWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { CloudPage } from "@/features/cloud/CloudPage";
+import { Toasts, type ToastItem } from "@/components/Toasts";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -108,6 +109,20 @@ export function App() {
   const [usbipLoading, setUsbipLoading] = useState(false);
   const [usbipError, setUsbipError] = useState<string | null>(null);
   const [bindBusidPrompt, setBindBusidPrompt] = useState<string | null>(null);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
+    const id =
+      typeof globalThis.crypto?.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : `toast-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
@@ -371,8 +386,13 @@ export function App() {
       setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
       setActiveProjectId(created.id);
       setRecentActivity([]);
+      pushToast({
+        kind: "success",
+        title: "Project created",
+        message: `${created.name} is ready.`,
+      });
     },
-    []
+    [pushToast]
   );
 
   const handleSetActiveProject = useCallback(async (id: string) => {
@@ -424,8 +444,13 @@ export function App() {
   const handleSaveGithubToken = useCallback(async (token: string) => {
     const status = await saveGithubToken(token);
     setGithubAuth(status);
+    pushToast({
+      kind: "success",
+      title: "GitHub token saved",
+      message: status.login ? `Signed in as ${status.login}.` : "Token stored in Windows Credential Manager.",
+    });
     await handleRecheckOne("github_token");
-  }, [handleRecheckOne]);
+  }, [handleRecheckOne, pushToast]);
 
   const handleDeleteGithubToken = useCallback(async () => {
     await deleteGithubToken();
@@ -464,6 +489,11 @@ export function App() {
     setCloudBuilding(true);
     setCloudArtifact(null);
     setCloudError(null);
+    pushToast({
+      kind: "info",
+      title: "Build started",
+      message: "Cloud Mac build started. This can take several minutes.",
+    });
     setCloudStatusMsg("Injecting wswift-ios.yml and pushing to GitHub...");
     try {
       const branch = await injectWorkflowAndPush(activeProjectId);
@@ -492,6 +522,13 @@ export function App() {
             const downloaded = await downloadCloudArtifact(activeProjectId, runId);
             setCloudArtifact(downloaded);
             setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
+            pushToast({
+              kind: "success",
+              title: "Build succeeded",
+              message: `Unsigned IPA ready in ${downloaded.outputDir}. Free Apple ID builds expire after 7 days.`,
+              actionLabel: "Open folder",
+              onAction: () => void handleOpenFolder(activeProjectId),
+            });
           } else {
             const failedMsg = `Cloud build finished with status: ${status.conclusion ?? "failed"}.`;
             setCloudStatusMsg(null);
@@ -502,6 +539,7 @@ export function App() {
               steps: [],
             });
             appendLogRun("Cloud Mac build failed", failedMsg);
+            pushToast({ kind: "error", title: "Build failed", message: failedMsg });
             setLogsOpen(true);
           }
           break;
@@ -524,11 +562,12 @@ export function App() {
       );
       setCloudStatusMsg(null);
       appendLogRun("Cloud Mac build failed", detail);
+      pushToast({ kind: "error", title: "Build failed", message: detail });
       setLogsOpen(true);
     } finally {
       setCloudBuilding(false);
     }
-  }, [activeProjectId, appendLogRun]);
+  }, [activeProjectId, appendLogRun, handleOpenFolder, pushToast]);
 
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
@@ -789,6 +828,8 @@ export function App() {
           </div>
         </div>
       )}
+
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
