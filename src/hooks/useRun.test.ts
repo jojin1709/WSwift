@@ -9,6 +9,8 @@ const mockUnlistenLog = vi.fn();
 const mockUnlistenExit = vi.fn();
 const mockStartRun = vi.fn();
 const mockCancelRun = vi.fn();
+const mockRecordRunStart = vi.fn();
+const mockFinishRunHistory = vi.fn();
 
 let capturedLogHandler: LogHandler | null = null;
 let capturedExitHandler: ExitHandler | null = null;
@@ -21,6 +23,8 @@ vi.mock("@/lib/tauri", () => ({
     "message" in value,
   startRun: (...args: unknown[]) => mockStartRun(...args),
   cancelRun: (...args: unknown[]) => mockCancelRun(...args),
+  recordRunStart: (...args: unknown[]) => mockRecordRunStart(...args),
+  finishRunHistory: (...args: unknown[]) => mockFinishRunHistory(...args),
   onRunLog: async (handler: LogHandler) => {
     capturedLogHandler = handler;
     return mockUnlistenLog;

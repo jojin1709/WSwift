@@ -1,14 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelRun as ipcCancelRun,
+  finishRunHistory as ipcFinishRunHistory,
   isAppError,
   onRunExit,
   onRunLog,
+  recordRunStart as ipcRecordRunStart,
   startRun as ipcStartRun,
   type AppError,
+  type FinishRunRequest,
+  type RecordRunRequest,
   type StartRunRequest,
   type StreamKind,
 } from "@/lib/tauri";
+
+function recordStartQuietly(request: RecordRunRequest): void {
+  try {
+    void ipcRecordRunStart?.(request)?.catch(() => {});
+  } catch {
+    // History recording is best-effort (unavailable outside Tauri runtime).
+  }
+}
+
+function finishQuietly(request: FinishRunRequest): void {
+  try {
+    void ipcFinishRunHistory?.(request)?.catch(() => {});
+  } catch {
+    // History recording is best-effort (unavailable outside Tauri runtime).
+  }
+}
 
 export type RunStatus = "running" | "exited" | "cancelled";
 
@@ -110,6 +130,19 @@ export function useRun(): UseRunResult {
 
     onRunExit((event) => {
       if (!active) return;
+      const existing = runsRef.current.find((r) => r.runId === event.runId);
+      const status =
+        existing?.status === "cancelled"
+          ? "cancelled"
+          : event.code === 0
+            ? "success"
+            : "failed";
+      finishQuietly({
+        id: event.runId,
+        status,
+        exitCode: event.code,
+        url: null,
+      });
       const now = Date.now();
       setRuns((prev) =>
         prev.map((run) => {
@@ -155,6 +188,12 @@ export function useRun(): UseRunResult {
         };
         setRuns((prev) => [...prev, newRun]);
         setActiveRunId(res.runId);
+        recordStartQuietly({
+          id: res.runId,
+          projectId: request.projectId ?? null,
+          kind: request.historyKind ?? "run",
+          label: res.label,
+        });
         return res.runId;
       } catch (err) {
         setError(toAppError(err, "Could not start the command."));

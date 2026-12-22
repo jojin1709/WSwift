@@ -43,6 +43,35 @@ export interface StartRunRequest {
   args: string[];
   cwd?: string;
   label?: string;
+  projectId?: string | null;
+  historyKind?: string;
+}
+
+export interface RunHistoryEntry {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  label: string;
+  status: string;
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+  durationSecs: number | null;
+  url: string | null;
+}
+
+export interface RecordRunRequest {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  label: string;
+}
+
+export interface FinishRunRequest {
+  id: string;
+  status: string;
+  exitCode: number | null;
+  url: string | null;
 }
 
 export interface StartRunResponse {
@@ -181,6 +210,26 @@ export async function startRun(request: StartRunRequest): Promise<StartRunRespon
 
 export async function cancelRun(runId: string): Promise<void> {
   return invoke<void>("cancel_run", { runId });
+}
+
+export async function recordRunStart(request: RecordRunRequest): Promise<void> {
+  return invoke<void>("record_run_start", { request });
+}
+
+export async function finishRunHistory(request: FinishRunRequest): Promise<void> {
+  return invoke<void>("finish_run_history", { request });
+}
+
+export async function listRunHistory(
+  kind?: string | null,
+  status?: string | null,
+  projectId?: string | null
+): Promise<RunHistoryEntry[]> {
+  return invoke<RunHistoryEntry[]>("list_run_history", {
+    kind: kind ?? null,
+    status: status ?? null,
+    projectId: projectId ?? null,
+  });
 }
 
 export async function onRunLog(

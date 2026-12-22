@@ -196,7 +196,7 @@ export function SetupWizard({
   const runFromWizard = async (request: StartRunRequest, needsAdmin = false) => {
     setRunStartedHere(true);
     setWaitingForUac(needsAdmin);
-    await onRunCommand(request);
+    await onRunCommand({ ...request, historyKind: "wizard" });
   };
 
   const handleCreateUser = async () => {

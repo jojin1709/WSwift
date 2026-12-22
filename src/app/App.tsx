@@ -7,6 +7,7 @@ import { DoctorDashboard } from "@/features/doctor/DoctorDashboard";
 import { SetupWizard } from "@/features/doctor/SetupWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { CloudPage } from "@/features/cloud/CloudPage";
+import { BuildPage } from "@/features/build/BuildPage";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
@@ -20,6 +21,7 @@ import {
   deleteGithubToken,
   dispatchCloudBuild,
   downloadCloudArtifact,
+  finishRunHistory,
   formatAppError,
   getActiveProjectId,
   getGithubAuthStatus,
@@ -29,6 +31,7 @@ import {
   isAppError,
   linkProjectRepo,
   listProjects,
+  listRunHistory,
   listUsbipdDevices,
   onProjectFileChanged,
   openExternalUrl,
@@ -36,6 +39,7 @@ import {
   openProjectFolder,
   pickXcodeXip,
   pollCloudRun,
+  recordRunStart,
   removeProject,
   runAllChecks,
   runSingleCheck,
@@ -49,6 +53,7 @@ import {
   type GitHubAuthStatus,
   type Project,
   type ProjectFileEvent,
+  type RunHistoryEntry,
   type StartRunRequest,
   type UsbipDevice,
 } from "@/lib/tauri";
@@ -61,6 +66,14 @@ const QuickEditor = lazy(() =>
     default: mod.QuickEditor,
   }))
 );
+
+function newLocalId(prefix: string): string {
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${uuid}`;
+}
 
 function PhasePlaceholder({
   title,
@@ -89,6 +102,7 @@ export function App() {
   const [isCheckingAll, setIsCheckingAll] = useState(false);
   const [doctorError, setDoctorError] = useState<string | null>(null);
 
+  const [runHistory, setRunHistory] = useState<RunHistoryEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [recentActivity, setRecentActivity] = useState<ProjectFileEvent[]>([]);
@@ -143,6 +157,14 @@ export function App() {
     getRunText,
     appendLogRun,
   } = useRun();
+
+  const refreshRunHistory = useCallback(async () => {
+    try {
+      setRunHistory(await listRunHistory());
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -205,6 +227,38 @@ export function App() {
       unlisten?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (activePage === "build") {
+      void refreshRunHistory();
+    }
+  }, [activePage, refreshRunHistory]);
+
+  const handleOpenHistoryLogs = useCallback(
+    (entry: RunHistoryEntry) => {
+      const inMemory = runs.find((r) => r.runId === entry.id);
+      if (inMemory) {
+        setActiveRunId(inMemory.runId);
+      } else {
+        const lines = [
+          entry.label || entry.kind,
+          `Type: ${entry.kind}`,
+          `Status: ${entry.status}${entry.exitCode !== null ? ` (exit ${entry.exitCode})` : ""}`,
+          `Started: ${new Date(entry.startedAt * 1000).toLocaleString()}`,
+          entry.durationSecs !== null ? `Duration: ${entry.durationSecs}s` : "Duration: —",
+        ];
+        if (entry.url) lines.push(`GitHub: ${entry.url}`);
+        lines.push(
+          "",
+          "Full log output from a previous session isn't stored locally. " +
+            "Runs started in this session open their live logs instead."
+        );
+        appendLogRun(entry.label || "Run", lines.join("\n"));
+      }
+      setLogsOpen(true);
+    },
+    [runs, appendLogRun, setActiveRunId]
+  );
 
   const handleRecheckAll = useCallback(async () => {
     setIsCheckingAll(true);
@@ -495,6 +549,20 @@ export function App() {
       message: "Cloud Mac build started. This can take several minutes.",
     });
     setCloudStatusMsg("Injecting wswift-ios.yml and pushing to GitHub...");
+    const historyId = newLocalId("cloud");
+    let lastHtmlUrl: string | null = null;
+    const projectName =
+      projects.find((p) => p.id === activeProjectId)?.name ?? "project";
+    try {
+      await recordRunStart({
+        id: historyId,
+        projectId: activeProjectId,
+        kind: "cloud",
+        label: `Cloud Mac build — ${projectName}`,
+      }).catch(() => {});
+    } catch {
+      // History recording is best-effort outside the Tauri runtime.
+    }
     try {
       const branch = await injectWorkflowAndPush(activeProjectId);
       setCloudStatusMsg(`Dispatching macos-latest workflow on ${branch}...`);
@@ -503,6 +571,7 @@ export function App() {
       let delayMs = 5000;
       for (let attempt = 0; attempt < 120; attempt += 1) {
         const status = await pollCloudRun(activeProjectId, runId);
+        if (status.htmlUrl) lastHtmlUrl = status.htmlUrl;
         setCloudRun(status);
         setProjects((prev) =>
           prev.map((p) =>
@@ -521,6 +590,12 @@ export function App() {
             setCloudStatusMsg("Downloading artifact to <project>/build/...");
             const downloaded = await downloadCloudArtifact(activeProjectId, runId);
             setCloudArtifact(downloaded);
+            await finishRunHistory({
+              id: historyId,
+              status: "success",
+              exitCode: 0,
+              url: status.htmlUrl || null,
+            }).catch(() => {});
             setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
             pushToast({
               kind: "success",
@@ -538,6 +613,12 @@ export function App() {
               raw: status.htmlUrl ? `GitHub run: ${status.htmlUrl}` : null,
               steps: [],
             });
+            await finishRunHistory({
+              id: historyId,
+              status: "failed",
+              exitCode: null,
+              url: status.htmlUrl || null,
+            }).catch(() => {});
             appendLogRun("Cloud Mac build failed", failedMsg);
             pushToast({ kind: "error", title: "Build failed", message: failedMsg });
             setLogsOpen(true);
@@ -561,13 +642,20 @@ export function App() {
             }
       );
       setCloudStatusMsg(null);
+      await finishRunHistory({
+        id: historyId,
+        status: "failed",
+        exitCode: null,
+        url: lastHtmlUrl,
+      }).catch(() => {});
       appendLogRun("Cloud Mac build failed", detail);
       pushToast({ kind: "error", title: "Build failed", message: detail });
       setLogsOpen(true);
     } finally {
       setCloudBuilding(false);
+      void refreshRunHistory();
     }
-  }, [activeProjectId, appendLogRun, handleOpenFolder, pushToast]);
+  }, [activeProjectId, appendLogRun, handleOpenFolder, pushToast, projects, refreshRunHistory]);
 
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
@@ -678,9 +766,12 @@ export function App() {
             )}
 
             {activePage === "build" && (
-              <PhasePlaceholder
-                title="Build & Run"
-                detail="Windows console builds and xtool iPhone installs will be wired in Phase 4."
+              <BuildPage
+                entries={runHistory}
+                projects={projects}
+                onOpenLogs={handleOpenHistoryLogs}
+                onOpenUrl={(url) => void handleOpenUrl(url)}
+                onRefresh={() => void refreshRunHistory()}
               />
             )}
             {activePage === "devices" && (

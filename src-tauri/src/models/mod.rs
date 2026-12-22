@@ -79,6 +79,43 @@ pub struct StartRunRequest {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub label: Option<String>,
+    pub project_id: Option<String>,
+    pub history_kind: Option<String>,
+}
+
+/// One persisted row of run history (Build page). Duration is derived
+/// from `ended_at - started_at` when the run has finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunHistoryEntry {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub label: String,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    pub duration_secs: Option<i64>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordRunRequest {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishRunRequest {
+    pub id: String,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::models::{AppError, Project, ProjectKind};
+use crate::models::{AppError, Project, ProjectKind, RunHistoryEntry};
 
 pub const SETTING_WSL_DISTRO: &str = "wsl_target_distro";
 pub const SETTING_WSL_USER: &str = "wsl_target_user";
@@ -107,6 +107,13 @@ impl Database {
             "ALTER TABLE projects ADD COLUMN last_cloud_minutes INTEGER",
         ];
         for sql in new_cols {
+            let _ = conn.execute(sql, []);
+        }
+        // Run-history columns: human label + external URL (e.g. GitHub run).
+        for sql in [
+            "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE runs ADD COLUMN url TEXT",
+        ] {
             let _ = conn.execute(sql, []);
         }
 
@@ -328,6 +335,151 @@ impl Database {
         Ok(())
     }
 
+    /// Records the start of a run (status `running`). Idempotent per id so
+    /// a retried record call updates the label/project instead of failing.
+    pub fn insert_run(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        kind: &str,
+        label: &str,
+        started_at: i64,
+    ) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        conn.execute(
+            "INSERT INTO runs (id, project_id, kind, label, status, started_at)
+             VALUES (?1, ?2, ?3, ?4, 'running', ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                 project_id = excluded.project_id,
+                 kind = excluded.kind,
+                 label = excluded.label",
+            params![id, project_id, kind, label, started_at],
+        )
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not save run history.")
+                .with_raw(err.to_string())
+        })?;
+        Ok(())
+    }
+
+    /// Marks a run finished with its final status/exit code (and optional
+    /// external URL). If the start was never recorded, a finished row is
+    /// inserted so the attempt is not lost from history.
+    pub fn finish_run(
+        &self,
+        id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+        ended_at: i64,
+        url: Option<&str>,
+    ) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        let updated = conn
+            .execute(
+                "UPDATE runs
+                 SET status = ?2, exit_code = ?3, ended_at = ?4,
+                     url = COALESCE(?5, url)
+                 WHERE id = ?1",
+                params![id, status, exit_code, ended_at, url],
+            )
+            .map_err(|err| {
+                AppError::new("DB_WRITE_FAILED", "Could not finish run history.")
+                    .with_raw(err.to_string())
+            })?;
+        if updated == 0 {
+            conn.execute(
+                "INSERT INTO runs (id, project_id, kind, label, status, exit_code, started_at, ended_at, url)
+                 VALUES (?1, NULL, 'run', '', ?2, ?3, ?4, ?4, ?5)",
+                params![id, status, exit_code, ended_at, url],
+            )
+            .map_err(|err| {
+                AppError::new("DB_WRITE_FAILED", "Could not finish run history.")
+                    .with_raw(err.to_string())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Lists run history newest-first, optionally filtered by kind,
+    /// status, and/or project. Bounded scan (local app scale).
+    pub fn list_runs(
+        &self,
+        kind: Option<&str>,
+        status: Option<&str>,
+        project_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<RunHistoryEntry>, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, kind, label, status, exit_code, started_at, ended_at, url
+                 FROM runs
+                 ORDER BY started_at DESC, id DESC
+                 LIMIT 1000",
+            )
+            .map_err(|err| {
+                AppError::new("DB_READ_FAILED", "Could not list run history.")
+                    .with_raw(err.to_string())
+            })?;
+        let rows = stmt
+            .query_map([], |row| {
+                let started_at: i64 = row.get(6)?;
+                let ended_at: Option<i64> = row.get(7)?;
+                Ok(RunHistoryEntry {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    label: row.get::<_, String>(3).unwrap_or_default(),
+                    status: row.get(4)?,
+                    exit_code: row.get(5)?,
+                    started_at,
+                    ended_at,
+                    duration_secs: ended_at.map(|end| end.saturating_sub(started_at)),
+                    url: row.get(8)?,
+                })
+            })
+            .map_err(|err| {
+                AppError::new("DB_READ_FAILED", "Could not query run history.")
+                    .with_raw(err.to_string())
+            })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            let entry = row.map_err(|err| {
+                AppError::new("DB_READ_FAILED", "Could not read run history row.")
+                    .with_raw(err.to_string())
+            })?;
+            if let Some(kind) = kind {
+                if entry.kind != kind {
+                    continue;
+                }
+            }
+            if let Some(status) = status {
+                if entry.status != status {
+                    continue;
+                }
+            }
+            if let Some(project_id) = project_id {
+                if entry.project_id.as_deref() != Some(project_id) {
+                    continue;
+                }
+            }
+            entries.push(entry);
+            if entries.len() >= limit.max(0) as usize {
+                break;
+            }
+        }
+        Ok(entries)
+    }
+
     pub fn remove_project(&self, id: &str) -> Result<(), AppError> {
         let conn = self
             .conn
@@ -407,6 +559,81 @@ mod tests {
 
         db.remove_project("p1").unwrap();
         assert!(db.list_projects().unwrap().is_empty());
+    }
+
+    #[test]
+    fn run_history_records_finishes_and_filters() {
+        let db = Database::open_in_memory().unwrap();
+
+        db.insert_run("r-cloud-1", Some("p1"), "cloud", "Cloud Mac build", 1_000)
+            .unwrap();
+        db.insert_run(
+            "r-wiz-1",
+            None,
+            "wizard",
+            "swiftly install 6.4 (Ubuntu)",
+            2_000,
+        )
+        .unwrap();
+        db.insert_run("r-run-1", Some("p1"), "run", "ping 127.0.0.1", 3_000)
+            .unwrap();
+
+        // Still running: no duration yet.
+        let running = db.list_runs(None, Some("running"), None, 10).unwrap();
+        assert_eq!(running.len(), 3);
+        assert!(running.iter().all(|r| r.duration_secs.is_none()));
+
+        db.finish_run(
+            "r-cloud-1",
+            "success",
+            Some(0),
+            1_600,
+            Some("https://github.com/o/r/actions/runs/42"),
+        )
+        .unwrap();
+        db.finish_run("r-wiz-1", "failed", Some(1), 2_300, None)
+            .unwrap();
+
+        // Newest first + duration derived from ended-started.
+        let all = db.list_runs(None, None, None, 10).unwrap();
+        assert_eq!(all[0].id, "r-run-1");
+        let cloud = all.iter().find(|r| r.id == "r-cloud-1").unwrap();
+        assert_eq!(cloud.status, "success");
+        assert_eq!(cloud.duration_secs, Some(600));
+        assert_eq!(
+            cloud.url.as_deref(),
+            Some("https://github.com/o/r/actions/runs/42")
+        );
+        assert_eq!(cloud.label, "Cloud Mac build");
+
+        // Filters by kind / status / project.
+        assert_eq!(
+            db.list_runs(Some("cloud"), None, None, 10).unwrap().len(),
+            1
+        );
+        let failed = db.list_runs(None, Some("failed"), None, 10).unwrap();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].exit_code, Some(1));
+        assert_eq!(failed[0].duration_secs, Some(300));
+        assert_eq!(db.list_runs(None, None, Some("p1"), 10).unwrap().len(), 2);
+        assert!(db
+            .list_runs(Some("cloud"), Some("failed"), None, 10)
+            .unwrap()
+            .is_empty());
+
+        // Limit is honored.
+        assert_eq!(db.list_runs(None, None, None, 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn finish_run_without_start_still_records_history() {
+        let db = Database::open_in_memory().unwrap();
+        db.finish_run("orphan", "failed", Some(128), 5_000, None)
+            .unwrap();
+        let entries = db.list_runs(None, None, None, 10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "orphan");
+        assert_eq!(entries[0].status, "failed");
     }
 
     #[cfg(windows)]
