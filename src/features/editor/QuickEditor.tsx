@@ -16,6 +16,8 @@ loader.config({ monaco });
 
 interface QuickEditorProps {
   project: Project | null;
+  fontSize?: number;
+  wordWrap?: boolean;
 }
 
 function languageForFile(name: string): string {
@@ -27,7 +29,7 @@ function languageForFile(name: string): string {
   return "plaintext";
 }
 
-export function QuickEditor({ project }: QuickEditorProps) {
+export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickEditorProps) {
   const [files, setFiles] = useState<ProjectFileEntry[]>([]);
   const [selectedFile, setSelectedFile] = useState<ProjectFileEntry | null>(null);
   const [content, setContent] = useState("");
@@ -218,7 +220,8 @@ export function QuickEditor({ project }: QuickEditorProps) {
               options={{
                 fontFamily:
                   '"JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace',
-                fontSize: 13,
+                fontSize,
+                wordWrap: wordWrap ? "on" : "off",
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 automaticLayout: true,

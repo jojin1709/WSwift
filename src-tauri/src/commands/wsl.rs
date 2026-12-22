@@ -420,6 +420,26 @@ pub fn set_target_wsl_user(
     Ok(valid)
 }
 
+/// Sets the target WSL distro (Settings page dropdown): validates it is a
+/// usable distro, updates in-memory state, and persists to SQLite.
+#[tauri::command]
+pub fn set_target_wsl_distro(
+    db: State<'_, Database>,
+    wsl_state: State<'_, WslState>,
+    distro: String,
+) -> Result<String, AppError> {
+    let trimmed = distro.trim().to_string();
+    if trimmed.is_empty() || !is_usable_distro(&trimmed) {
+        return Err(AppError::new(
+            "INVALID_DISTRO",
+            "Please choose a usable Ubuntu WSL distro (docker-desktop cannot be used for builds).",
+        ));
+    }
+    wsl_state.set_target(Some(trimmed.clone()));
+    let _ = db.set_setting(SETTING_WSL_DISTRO, &trimmed);
+    Ok(trimmed)
+}
+
 async fn run_wsl_root_args(distro: &str, args: &[&str]) -> Result<(), AppError> {
     let mut full_args: Vec<&str> = vec!["-d", distro, "-u", "root", "--"];
     full_args.extend_from_slice(args);

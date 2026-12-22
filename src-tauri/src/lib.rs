@@ -62,6 +62,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::translate_error,
+            commands::get_app_settings,
+            commands::set_app_setting,
             commands::process::start_run,
             commands::process::cancel_run,
             commands::process::record_run_start,
@@ -71,6 +73,7 @@ pub fn run() {
             commands::doctor::run_single_check,
             commands::wsl::convert_to_wsl_path,
             commands::wsl::get_target_wsl_distro,
+            commands::wsl::set_target_wsl_distro,
             commands::wsl::get_target_wsl_user,
             commands::wsl::set_target_wsl_user,
             commands::wsl::create_wsl_user,

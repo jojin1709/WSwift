@@ -23,6 +23,7 @@ import {
 
 interface ProjectsPageProps {
   projects: Project[];
+  defaultParentDir?: string;
   activeProjectId: string | null;
   targetDistro: string | null;
   onAddProject: (path: string) => Promise<void>;
@@ -51,6 +52,7 @@ function isInsideOneDrive(path: string): boolean {
 
 export function ProjectsPage({
   projects,
+  defaultParentDir,
   activeProjectId,
   targetDistro,
   onAddProject,
@@ -139,6 +141,7 @@ export function ProjectsPage({
             disabled={busy}
             onClick={() => {
               setError(null);
+              setParentDir((prev) => prev || defaultParentDir || "");
               setNewOpen(true);
             }}
             className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"

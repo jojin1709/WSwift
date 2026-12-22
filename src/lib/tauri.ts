@@ -19,6 +19,17 @@ export interface TranslatedError {
   raw: string | null;
 }
 
+export interface AppSettings {
+  wslDistro: string | null;
+  wslUser: string | null;
+  defaultParentDir: string;
+  editorFontSize: number;
+  editorWordWrap: boolean;
+  reduceMotion: boolean;
+  wizardCompleted: boolean;
+  setupBannerDismissed: boolean;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -200,6 +211,18 @@ export function formatAppError(err: unknown, fallbackMessage: string): string {
 
 export async function translateError(err: AppError): Promise<TranslatedError> {
   return invoke<TranslatedError>("translate_error", { err });
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+  return invoke<AppSettings>("get_app_settings");
+}
+
+export async function setAppSetting(key: string, value: string): Promise<void> {
+  return invoke<void>("set_app_setting", { key, value });
+}
+
+export async function setTargetWslDistro(distro: string): Promise<string> {
+  return invoke<string>("set_target_wsl_distro", { distro });
 }
 
 export async function getAppInfo(): Promise<AppInfo> {

@@ -9,6 +9,7 @@ import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { CloudPage } from "@/features/cloud/CloudPage";
 import { BuildPage } from "@/features/build/BuildPage";
 import { CommandPalette } from "@/features/palette/CommandPalette";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { useShortcuts } from "@/hooks/useShortcuts";
@@ -27,6 +28,7 @@ import {
   finishRunHistory,
   formatAppError,
   getActiveProjectId,
+  getAppSettings,
   getGithubAuthStatus,
   getTargetWslDistro,
   getTargetWslUser,
@@ -48,7 +50,11 @@ import {
   runSingleCheck,
   saveGithubToken,
   setActiveProject,
+  setAppSetting,
+  setTargetWslDistro,
+  setTargetWslUser as ipcSetTargetWslUser,
   type AppError,
+  type AppSettings,
   type CloudArtifactResult,
   type CloudRunStatus,
   type CreateProjectRequest,
@@ -118,6 +124,17 @@ function cloudRunSummary(args: {
   return lines.join("\n");
 }
 
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  wslDistro: null,
+  wslUser: null,
+  defaultParentDir: "C:\\wswift-projects",
+  editorFontSize: 13,
+  editorWordWrap: false,
+  reduceMotion: false,
+  wizardCompleted: false,
+  setupBannerDismissed: false,
+};
+
 function PhasePlaceholder({
   title,
   detail,
@@ -145,6 +162,7 @@ export function App() {
   const [isCheckingAll, setIsCheckingAll] = useState(false);
   const [doctorError, setDoctorError] = useState<string | null>(null);
 
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [runHistory, setRunHistory] = useState<RunHistoryEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -204,6 +222,47 @@ export function App() {
     getRunText,
     appendLogRun,
   } = useRun();
+
+  const refreshAppSettings = useCallback(async () => {
+    try {
+      const loaded = await getAppSettings();
+      setAppSettings(loaded);
+      if (loaded.wslDistro) setTargetDistro(loaded.wslDistro);
+      if (loaded.wslUser) setTargetUser(loaded.wslUser);
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAppSettings();
+  }, [refreshAppSettings]);
+
+  const handleSaveAppSetting = useCallback(
+    async (key: string, value: string) => {
+      await setAppSetting(key, value);
+      await refreshAppSettings();
+    },
+    [refreshAppSettings]
+  );
+
+  const handleSaveDistro = useCallback(
+    async (distro: string) => {
+      const saved = await setTargetWslDistro(distro);
+      setTargetDistro(saved);
+      await refreshAppSettings();
+    },
+    [refreshAppSettings]
+  );
+
+  const handleSaveWslUser = useCallback(
+    async (username: string) => {
+      const saved = await ipcSetTargetWslUser(username);
+      setTargetUser(saved);
+      await refreshAppSettings();
+    },
+    [refreshAppSettings]
+  );
 
   const refreshRunHistory = useCallback(async () => {
     try {
@@ -996,7 +1055,10 @@ export function App() {
   ];
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]">
+    <div
+      data-reduce-motion={appSettings.reduceMotion ? "true" : undefined}
+      className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]"
+    >
       <Titlebar onOpenPalette={handleOpenPalette} />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1037,6 +1099,7 @@ export function App() {
             {activePage === "projects" && (
               <ProjectsPage
                 projects={projects}
+                defaultParentDir={appSettings.defaultParentDir}
                 activeProjectId={activeProjectId}
                 targetDistro={targetDistro}
                 onAddProject={handleAddProject}
@@ -1061,7 +1124,11 @@ export function App() {
                   </div>
                 }
               >
-                <QuickEditor project={activeProject} />
+                <QuickEditor
+                  project={activeProject}
+                  fontSize={appSettings.editorFontSize}
+                  wordWrap={appSettings.editorWordWrap}
+                />
               </Suspense>
             )}
 
@@ -1102,9 +1169,13 @@ export function App() {
               />
             )}
             {activePage === "settings" && (
-              <PhasePlaceholder
-                title="Settings"
-                detail={`Target WSL distro: ${targetDistro ?? "none"} · Linux user: ${targetUser ?? "default"}`}
+              <SettingsPage
+                settings={appSettings}
+                auth={githubAuth}
+                onSaveDistro={handleSaveDistro}
+                onSaveUser={handleSaveWslUser}
+                onSaveSetting={handleSaveAppSetting}
+                onSignOutGithub={handleDeleteGithubToken}
               />
             )}
           </main>

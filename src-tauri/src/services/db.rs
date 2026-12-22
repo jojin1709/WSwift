@@ -13,6 +13,15 @@ use crate::models::{AppError, Project, ProjectKind, RunHistoryEntry};
 pub const SETTING_WSL_DISTRO: &str = "wsl_target_distro";
 pub const SETTING_WSL_USER: &str = "wsl_target_user";
 pub const SETTING_ACTIVE_PROJECT: &str = "active_project_id";
+pub const SETTING_DEFAULT_PARENT_DIR: &str = "default_parent_dir";
+pub const SETTING_EDITOR_FONT_SIZE: &str = "editor_font_size";
+pub const SETTING_EDITOR_WORD_WRAP: &str = "editor_word_wrap";
+pub const SETTING_REDUCE_MOTION: &str = "reduce_motion";
+pub const SETTING_WIZARD_COMPLETED: &str = "wizard_completed";
+pub const SETTING_SETUP_BANNER_DISMISSED: &str = "setup_banner_dismissed";
+
+pub const DEFAULT_PARENT_DIR: &str = r"C:\wswift-projects";
+pub const DEFAULT_EDITOR_FONT_SIZE: i64 = 13;
 
 pub fn now_unix_secs() -> i64 {
     SystemTime::now()

@@ -42,6 +42,21 @@ pub struct TranslatedError {
     pub raw: Option<String>,
 }
 
+/// User-facing settings aggregate returned to the Settings page.
+/// Persisted individually in the SQLite settings table.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub wsl_distro: Option<String>,
+    pub wsl_user: Option<String>,
+    pub default_parent_dir: String,
+    pub editor_font_size: i64,
+    pub editor_word_wrap: bool,
+    pub reduce_motion: bool,
+    pub wizard_completed: bool,
+    pub setup_banner_dismissed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {

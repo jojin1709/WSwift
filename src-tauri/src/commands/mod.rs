@@ -4,7 +4,97 @@ pub mod process;
 pub mod project;
 pub mod wsl;
 
-use crate::models::{AppError, AppInfo, TranslatedError};
+use tauri::State;
+
+use crate::models::{AppError, AppInfo, AppSettings, TranslatedError};
+use crate::services::db::{
+    Database, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_PARENT_DIR, SETTING_DEFAULT_PARENT_DIR,
+    SETTING_EDITOR_FONT_SIZE, SETTING_EDITOR_WORD_WRAP, SETTING_REDUCE_MOTION,
+    SETTING_SETUP_BANNER_DISMISSED, SETTING_WIZARD_COMPLETED, SETTING_WSL_DISTRO, SETTING_WSL_USER,
+};
+
+/// Settings keys the Settings page is allowed to write, with validation.
+/// Returns the normalized value to persist.
+pub fn validate_setting(key: &str, value: &str) -> Result<String, AppError> {
+    let trimmed = value.trim();
+    match key {
+        SETTING_DEFAULT_PARENT_DIR => {
+            if trimmed.is_empty() {
+                return Err(AppError::new(
+                    "INVALID_SETTING",
+                    "Choose a default parent folder first.",
+                ));
+            }
+            Ok(crate::services::paths::clean_path_str(trimmed))
+        }
+        SETTING_EDITOR_FONT_SIZE => {
+            let parsed: i64 = trimmed.parse().map_err(|_| {
+                AppError::new("INVALID_SETTING", "Editor font size must be a number.")
+            })?;
+            if !(10..=24).contains(&parsed) {
+                return Err(AppError::new(
+                    "INVALID_SETTING",
+                    "Editor font size must be between 10 and 24.",
+                ));
+            }
+            Ok(parsed.to_string())
+        }
+        SETTING_EDITOR_WORD_WRAP
+        | SETTING_REDUCE_MOTION
+        | SETTING_WIZARD_COMPLETED
+        | SETTING_SETUP_BANNER_DISMISSED => match trimmed.to_ascii_lowercase().as_str() {
+            "true" => Ok("true".to_string()),
+            "false" => Ok("false".to_string()),
+            _ => Err(AppError::new(
+                "INVALID_SETTING",
+                "This setting must be true or false.",
+            )),
+        },
+        _ => Err(AppError::new(
+            "UNKNOWN_SETTING",
+            format!("Unknown setting '{key}'."),
+        )),
+    }
+}
+
+fn parse_bool_setting(value: Option<&str>) -> bool {
+    value
+        .map(|v| v.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+/// Reads the full settings aggregate (SQLite settings table + defaults).
+#[tauri::command]
+pub fn get_app_settings(db: State<'_, Database>) -> Result<AppSettings, AppError> {
+    let get = |key: &str| db.get_setting(key).ok().flatten();
+    let editor_font_size = get(SETTING_EDITOR_FONT_SIZE)
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|n| (10..=24).contains(n))
+        .unwrap_or(DEFAULT_EDITOR_FONT_SIZE);
+    Ok(AppSettings {
+        wsl_distro: get(SETTING_WSL_DISTRO).filter(|s| !s.trim().is_empty()),
+        wsl_user: get(SETTING_WSL_USER).filter(|s| !s.trim().is_empty()),
+        default_parent_dir: get(SETTING_DEFAULT_PARENT_DIR)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_PARENT_DIR.to_string()),
+        editor_font_size,
+        editor_word_wrap: parse_bool_setting(get(SETTING_EDITOR_WORD_WRAP).as_deref()),
+        reduce_motion: parse_bool_setting(get(SETTING_REDUCE_MOTION).as_deref()),
+        wizard_completed: parse_bool_setting(get(SETTING_WIZARD_COMPLETED).as_deref()),
+        setup_banner_dismissed: parse_bool_setting(get(SETTING_SETUP_BANNER_DISMISSED).as_deref()),
+    })
+}
+
+/// Validates and persists one setting.
+#[tauri::command]
+pub fn set_app_setting(
+    db: State<'_, Database>,
+    key: String,
+    value: String,
+) -> Result<(), AppError> {
+    let normalized = validate_setting(&key, &value)?;
+    db.set_setting(&key, &normalized)
+}
 
 /// Translates any error into plain English for the "Fix it" panel.
 /// Pure and infallible from the UI's perspective, but kept as a command so
@@ -21,4 +111,70 @@ pub fn app_info() -> Result<AppInfo, AppError> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         author: "JOJIN JOHN".to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_font_size_setting() {
+        assert_eq!(
+            validate_setting(SETTING_EDITOR_FONT_SIZE, "14").unwrap(),
+            "14"
+        );
+        assert_eq!(
+            validate_setting(SETTING_EDITOR_FONT_SIZE, " 10 ").unwrap(),
+            "10"
+        );
+        assert!(validate_setting(SETTING_EDITOR_FONT_SIZE, "9").is_err());
+        assert!(validate_setting(SETTING_EDITOR_FONT_SIZE, "25").is_err());
+        assert!(validate_setting(SETTING_EDITOR_FONT_SIZE, "big").is_err());
+    }
+
+    #[test]
+    fn validates_boolean_settings() {
+        assert_eq!(
+            validate_setting(SETTING_REDUCE_MOTION, "TRUE").unwrap(),
+            "true"
+        );
+        assert_eq!(
+            validate_setting(SETTING_EDITOR_WORD_WRAP, "false").unwrap(),
+            "false"
+        );
+        assert!(validate_setting(SETTING_REDUCE_MOTION, "yes").is_err());
+        assert!(validate_setting(SETTING_WIZARD_COMPLETED, "1").is_err());
+    }
+
+    #[test]
+    fn validates_parent_dir_and_rejects_unknown_keys() {
+        assert_eq!(
+            validate_setting(SETTING_DEFAULT_PARENT_DIR, r"C:\wswift-projects").unwrap(),
+            r"C:\wswift-projects"
+        );
+        assert!(validate_setting(SETTING_DEFAULT_PARENT_DIR, "  ").is_err());
+        assert!(validate_setting("not_a_setting", "x").is_err());
+        assert!(validate_setting(SETTING_WSL_USER, "jojin").is_err());
+    }
+
+    #[test]
+    fn settings_persist_round_trip_in_sqlite() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting(SETTING_EDITOR_FONT_SIZE, "16").unwrap();
+        db.set_setting(SETTING_REDUCE_MOTION, "true").unwrap();
+        assert_eq!(
+            db.get_setting(SETTING_EDITOR_FONT_SIZE).unwrap().as_deref(),
+            Some("16")
+        );
+        assert_eq!(
+            db.get_setting(SETTING_REDUCE_MOTION).unwrap().as_deref(),
+            Some("true")
+        );
+        // Overwrite updates in place.
+        db.set_setting(SETTING_EDITOR_FONT_SIZE, "12").unwrap();
+        assert_eq!(
+            db.get_setting(SETTING_EDITOR_FONT_SIZE).unwrap().as_deref(),
+            Some("12")
+        );
+    }
 }
