@@ -13,6 +13,7 @@ use crate::commands::wsl::{
     resolve_usbipd_path, WslState,
 };
 use crate::models::{AppError, DoctorCheckResult, DoctorFixAction, DoctorStatus};
+use crate::services::db::{Database, SETTING_WSL_DISTRO};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -390,19 +391,31 @@ pub fn parse_usbipd_list(success: bool, stdout: &str) -> DoctorCheckResult {
 }
 
 pub fn parse_xtool_version(success: bool, stdout: &str, stderr: &str) -> DoctorCheckResult {
-    let combined = if stdout.trim().is_empty() {
-        stderr
+    let stdout_trim = stdout.trim();
+    let stderr_trim = stderr.trim();
+    let combined = if stdout_trim.is_empty() {
+        stderr_trim
     } else {
-        stdout
+        stdout_trim
     };
     let lower = combined.to_ascii_lowercase();
-    if success && !combined.trim().is_empty() && !lower.contains("not found") {
+    if success && !stdout_trim.is_empty() && !lower.contains("not found") {
         return DoctorCheckResult {
             id: "xtool_wsl".into(),
             title: "xtool install".into(),
             status: DoctorStatus::Ok,
-            detail: format!("Installed ({})", first_nonempty_line(combined)),
+            detail: format!("Installed ({})", first_nonempty_line(stdout_trim)),
             fix_action: None,
+        };
+    }
+
+    if !success && !stderr_trim.is_empty() && !lower.contains("not found") {
+        return DoctorCheckResult {
+            id: "xtool_wsl".into(),
+            title: "xtool install".into(),
+            status: DoctorStatus::Error,
+            detail: first_nonempty_line(stderr_trim),
+            fix_action: Some(DoctorFixAction::RunXtoolInstall),
         };
     }
 
@@ -700,12 +713,7 @@ async fn check_xtool_wsl(target_distro: Option<&str>, user: Option<&str>) -> Doc
         );
     };
 
-    match exec_in_wsl(
-        distro,
-        user,
-        "command -v xtool >/dev/null 2>&1 && xtool --version || { [ -x \"$HOME/.local/bin/xtool\" ] && echo \"xtool (wrapper installed)\"; }",
-    )
-    .await {
+    match exec_in_wsl(distro, user, "xtool --version").await {
         CmdOutcome::Finished {
             success,
             stdout,
@@ -778,8 +786,8 @@ fn check_github_token() -> DoctorCheckResult {
             _ => DoctorCheckResult {
                 id: "github_token".into(),
                 title: "GitHub Token (Cloud Mac)".into(),
-                status: DoctorStatus::Missing,
-                detail: "Not configured yet. Needed only for Cloud Mac builds.".into(),
+                status: DoctorStatus::Warn,
+                detail: "Optional — only needed for Cloud Mac builds.".into(),
                 fix_action: Some(DoctorFixAction::ConfigureGithubToken),
             },
         },
@@ -799,6 +807,7 @@ fn check_github_token() -> DoctorCheckResult {
 
 #[tauri::command]
 pub async fn run_all_checks(
+    db: State<'_, Database>,
     wsl_state: State<'_, WslState>,
 ) -> Result<Vec<DoctorCheckResult>, AppError> {
     let (swift_win, vs_bt, wsl_stat, wsl_kern, (wsl_dist, target_distro), usbipd, gh_token) = tokio::join!(
@@ -812,6 +821,9 @@ pub async fn run_all_checks(
     );
 
     wsl_state.set_target(target_distro.clone());
+    if let Some(ref d) = target_distro {
+        let _ = db.set_setting(SETTING_WSL_DISTRO, d);
+    }
     let target_user = wsl_state.get_user();
 
     let target_ref = target_distro.as_deref();

@@ -118,3 +118,61 @@ pub struct UsbipDevice {
     pub state: String,
     pub is_apple: bool,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectKind {
+    IosXtool,
+    SwiftPackage,
+}
+
+impl ProjectKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::IosXtool => "ios-xtool",
+            Self::SwiftPackage => "swift-package",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "ios-xtool" => Self::IosXtool,
+            _ => Self::SwiftPackage,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: ProjectKind,
+    pub created_at: i64,
+    pub last_opened_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateProjectRequest {
+    pub name: String,
+    pub parent_dir: String,
+    pub template: ProjectKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileEvent {
+    pub project_id: String,
+    pub path: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileEntry {
+    pub name: String,
+    pub relative_path: String,
+    pub path: String,
+}

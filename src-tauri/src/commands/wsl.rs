@@ -7,6 +7,7 @@ use tauri::State;
 use tokio::process::Command;
 
 use crate::models::{AppError, UsbipDevice};
+use crate::services::db::{Database, SETTING_WSL_DISTRO, SETTING_WSL_USER};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -339,11 +340,13 @@ pub fn get_target_wsl_user(wsl_state: State<'_, WslState>) -> Result<Option<Stri
 
 #[tauri::command]
 pub fn set_target_wsl_user(
+    db: State<'_, Database>,
     wsl_state: State<'_, WslState>,
     username: String,
 ) -> Result<String, AppError> {
     let valid = validate_linux_username(&username)?;
     wsl_state.set_user(Some(valid.clone()));
+    let _ = db.set_setting(SETTING_WSL_USER, &valid);
     Ok(valid)
 }
 
@@ -378,6 +381,7 @@ async fn run_wsl_root_args(distro: &str, args: &[&str]) -> Result<(), AppError> 
 
 #[tauri::command]
 pub async fn create_wsl_user(
+    db: State<'_, Database>,
     wsl_state: State<'_, WslState>,
     distro: String,
     username: String,
@@ -464,8 +468,10 @@ pub async fn create_wsl_user(
     term_cmd.creation_flags(CREATE_NO_WINDOW);
     let _ = term_cmd.status().await;
 
-    wsl_state.set_target(Some(target_distro));
+    wsl_state.set_target(Some(target_distro.clone()));
     wsl_state.set_user(Some(valid_user.clone()));
+    let _ = db.set_setting(SETTING_WSL_DISTRO, &target_distro);
+    let _ = db.set_setting(SETTING_WSL_USER, &valid_user);
 
     Ok(valid_user)
 }
