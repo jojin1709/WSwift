@@ -137,7 +137,7 @@ export function DoctorDashboard({
         void onOpenUrl(action.url);
         return;
       case "openXcodeDownload":
-        void onOpenUrl("https://developer.apple.com/download/all/?q=Xcode");
+        void onOpenUrl("https://xcodereleases.com/");
         return;
       case "runWslInstall":
         setAdminPrompt({
@@ -360,7 +360,7 @@ export function DoctorDashboard({
                       <button
                         type="button"
                         onClick={() =>
-                          void onOpenUrl("https://developer.apple.com/download/all/?q=Xcode")
+                          void onOpenUrl("https://xcodereleases.com/")
                         }
                         className="inline-flex items-center gap-1 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)]"
                       >
