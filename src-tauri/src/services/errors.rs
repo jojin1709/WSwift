@@ -131,6 +131,14 @@ pub fn translate_error(err: &AppError) -> TranslatedError {
                 "Fix the Swift/build errors shown there, then build again.",
             ],
         ),
+        _ if contains(&haystack, "WSWIFT_CHECKSUM_MISMATCH") => (
+            "Download didn't match the expected checksum",
+            "The file downloaded during setup failed its SHA-256 check against the version pinned in WSwift, so nothing from it was installed or executed.".into(),
+            vec![
+                "Run the step again — a truncated or corrupted download is the most likely cause.",
+                "If it keeps failing, the pinned version in WSwift may be outdated; tell the developer (see services/pins.rs).",
+            ],
+        ),
         _ if contains(&haystack, "authentication failed") => (
             "GitHub rejected your sign-in",
             "Git refused the push because the token was rejected. It may have expired or lacks the 'repo'/'workflow' scopes.".into(),
@@ -333,6 +341,16 @@ mod tests {
             .steps
             .iter()
             .any(|s| s.contains("frobnicate") || s.contains("off and on")));
+    }
+
+    #[test]
+    fn translates_checksum_mismatch() {
+        let t = translate_error(&err(
+            "RUN_FAILED",
+            "InstallSwiftly failed (exit code 1)",
+            Some("WSWIFT_CHECKSUM_MISMATCH: swiftly tarball sha256 abc != expected def"),
+        ));
+        assert!(t.title.contains("checksum"), "{}", t.title);
     }
 
     #[test]

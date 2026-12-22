@@ -36,9 +36,27 @@ const WSL_ENV_PREAMBLE: &str =
 
 const APT_PREREQS_SCRIPT: &str = "set -e && apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y binutils ca-certificates curl git gnupg2 jq libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tar tzdata unzip zip zlib1g-dev";
 
-const SWIFTLY_INSTALL_SCRIPT: &str = r###"set -e && echo "[1/3] Downloading swiftly (official Swift installer)..." && TMP_DIR=$(mktemp -d) && cd "$TMP_DIR" && curl -fL -# "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz && tar -zxf swiftly.tar.gz && echo "[2/3] Initializing swiftly..." && ./swiftly init --quiet-shell-followup -y && ENV_LINE='[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"' && (grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.profile") && (grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.bashrc") && . "$HOME/.local/share/swiftly/env.sh" && echo "[3/3] Downloading & installing Swift 6.4 (~1 GB, please wait)..." && swiftly install --use 6.4 && swift --version && rm -rf "$TMP_DIR""###;
+/// swiftly installer script: pinned version + SHA-256 verified to a temp
+/// file before anything is extracted or executed (pins.rs, review H3).
+fn swiftly_install_script() -> String {
+    format!(
+        r###"set -e && echo "[1/3] Downloading swiftly {version} (official Swift installer)..." && TMP_DIR=$(mktemp -d) && cd "$TMP_DIR" && ARCH=$(uname -m) && case "$ARCH" in x86_64) EXPECTED="{sha_x86}";; aarch64) EXPECTED="{sha_arm}";; *) echo "WSWIFT_UNSUPPORTED_ARCH: $ARCH"; exit 1;; esac && curl -fsSL --proto '=https' "https://download.swift.org/swiftly/linux/swiftly-{version}-$ARCH.tar.gz" -o swiftly.tar.gz && ACTUAL=$(sha256sum swiftly.tar.gz | awk '{{print $1}}') && if [ "$ACTUAL" != "$EXPECTED" ]; then echo "WSWIFT_CHECKSUM_MISMATCH: swiftly tarball sha256 $ACTUAL != expected $EXPECTED"; exit 1; fi && tar -zxf swiftly.tar.gz && echo "[2/3] Initializing swiftly..." && ./swiftly init --quiet-shell-followup -y && ENV_LINE='[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"' && (grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.profile") && (grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.bashrc") && . "$HOME/.local/share/swiftly/env.sh" && echo "[3/3] Downloading & installing Swift 6.4 (~1 GB, please wait)..." && swiftly install --use 6.4 && swift --version && rm -rf "$TMP_DIR""###,
+        version = crate::services::pins::SWIFTLY_VERSION,
+        sha_x86 = crate::services::pins::SWIFTLY_SHA256_X86_64,
+        sha_arm = crate::services::pins::SWIFTLY_SHA256_AARCH64,
+    )
+}
 
-const XTOOL_INSTALL_SCRIPT: &str = r###"set -e && echo "[1/2] Downloading xtool AppImage..." && mkdir -p "$HOME/.local/bin" && curl -fL -# "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool.AppImage" && chmod +x "$HOME/.local/bin/xtool.AppImage" && echo "[2/2] Creating FUSE-free wrapper at ~/.local/bin/xtool..." && printf '#!/usr/bin/env bash\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\n' > "$HOME/.local/bin/xtool" && chmod +x "$HOME/.local/bin/xtool" && PATH_LINE='export PATH="$HOME/.local/bin:$PATH"' && (grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$PATH_LINE" >> "$HOME/.profile") && export PATH="$HOME/.local/bin:$PATH" && xtool --version"###;
+/// xtool installer script: pinned version + SHA-256 verified on a `.part`
+/// temp file before it is moved into place and made executable (pins.rs).
+fn xtool_install_script() -> String {
+    format!(
+        r###"set -e && echo "[1/2] Downloading xtool {version} AppImage..." && mkdir -p "$HOME/.local/bin" && ARCH=$(uname -m) && case "$ARCH" in x86_64) EXPECTED="{sha_x86}";; aarch64) EXPECTED="{sha_arm}";; *) echo "WSWIFT_UNSUPPORTED_ARCH: $ARCH"; exit 1;; esac && curl -fsSL --proto '=https' "https://github.com/xtool-org/xtool/releases/download/{version}/xtool-$ARCH.AppImage" -o "$HOME/.local/bin/xtool.AppImage.part" && ACTUAL=$(sha256sum "$HOME/.local/bin/xtool.AppImage.part" | awk '{{print $1}}') && if [ "$ACTUAL" != "$EXPECTED" ]; then echo "WSWIFT_CHECKSUM_MISMATCH: xtool AppImage sha256 $ACTUAL != expected $EXPECTED"; rm -f "$HOME/.local/bin/xtool.AppImage.part"; exit 1; fi && mv "$HOME/.local/bin/xtool.AppImage.part" "$HOME/.local/bin/xtool.AppImage" && chmod +x "$HOME/.local/bin/xtool.AppImage" && echo "[2/2] Creating FUSE-free wrapper at ~/.local/bin/xtool..." && printf '#!/usr/bin/env bash\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\n' > "$HOME/.local/bin/xtool" && chmod +x "$HOME/.local/bin/xtool" && PATH_LINE='export PATH="$HOME/.local/bin:$PATH"' && (grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$PATH_LINE" >> "$HOME/.profile") && export PATH="$HOME/.local/bin:$PATH" && xtool --version"###,
+        version = crate::services::pins::XTOOL_VERSION,
+        sha_x86 = crate::services::pins::XTOOL_SHA256_X86_64,
+        sha_arm = crate::services::pins::XTOOL_SHA256_AARCH64,
+    )
+}
 
 const USBMUXD_INSTALL_SCRIPT: &str =
     "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils curl";
@@ -162,7 +180,7 @@ pub fn build_run_spec(kind: &RunKind, ctx: &RunContext) -> Result<BuiltRunSpec, 
         }
         RunKind::InstallSwiftly => {
             let distro = require_distro(ctx)?;
-            let script = format!("{WSL_ENV_PREAMBLE}{SWIFTLY_INSTALL_SCRIPT}");
+            let script = format!("{WSL_ENV_PREAMBLE}{}", swiftly_install_script());
             spec(
                 "wsl",
                 wsl_bash_args(ctx, &distro, false, &script),
@@ -171,7 +189,7 @@ pub fn build_run_spec(kind: &RunKind, ctx: &RunContext) -> Result<BuiltRunSpec, 
         }
         RunKind::InstallXtool => {
             let distro = require_distro(ctx)?;
-            let script = format!("{WSL_ENV_PREAMBLE}{XTOOL_INSTALL_SCRIPT}");
+            let script = format!("{WSL_ENV_PREAMBLE}{}", xtool_install_script());
             spec(
                 "wsl",
                 wsl_bash_args(ctx, &distro, false, &script),
@@ -722,6 +740,38 @@ mod tests {
                 "busid {bad:?} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn install_scripts_pin_versions_and_verify_checksums() {
+        let ctx = RunContext {
+            distro: Some("Ubuntu-24.04".into()),
+            user: None,
+        };
+        let swiftly = build_run_spec(&RunKind::InstallSwiftly, &ctx).unwrap();
+        let swiftly_script = &swiftly.args[swiftly.args.len() - 1];
+        assert!(swiftly_script.contains(&format!(
+            "swiftly-{}-",
+            crate::services::pins::SWIFTLY_VERSION
+        )));
+        assert!(swiftly_script.contains(crate::services::pins::SWIFTLY_SHA256_X86_64));
+        assert!(swiftly_script.contains(crate::services::pins::SWIFTLY_SHA256_AARCH64));
+        assert!(swiftly_script.contains("sha256sum"));
+        assert!(swiftly_script.contains("WSWIFT_CHECKSUM_MISMATCH"));
+        assert!(!swiftly_script.contains("releases/latest"));
+        assert!(!swiftly_script.contains("linux/swiftly-$(uname -m)"));
+
+        let xtool = build_run_spec(&RunKind::InstallXtool, &ctx).unwrap();
+        let xtool_script = &xtool.args[xtool.args.len() - 1];
+        assert!(xtool_script.contains(&format!(
+            "download/{}/xtool-",
+            crate::services::pins::XTOOL_VERSION
+        )));
+        assert!(xtool_script.contains(crate::services::pins::XTOOL_SHA256_X86_64));
+        assert!(xtool_script.contains(crate::services::pins::XTOOL_SHA256_AARCH64));
+        assert!(xtool_script.contains("WSWIFT_CHECKSUM_MISMATCH"));
+        assert!(xtool_script.contains(".part"));
+        assert!(!xtool_script.contains("releases/latest"));
     }
 
     #[test]

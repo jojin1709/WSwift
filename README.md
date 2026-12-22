@@ -55,6 +55,22 @@
 
 ---
 
+## Download Trust Model (Setup Wizard)
+
+The Setup Wizard downloads two tools inside WSL and executes them, so both are **pinned and verified before anything runs**:
+
+| Tool | Pinned version | Source | Verification |
+| --- | --- | --- | --- |
+| swiftly | `1.2.0` | `download.swift.org/swiftly/linux/swiftly-1.2.0-<arch>.tar.gz` | SHA-256 pinned in `src-tauri/src/services/pins.rs`, checked with `sha256sum -c` semantics in the install script; mismatch aborts with a clear error and installs nothing |
+| xtool | `1.26.0` | `github.com/xtool-org/xtool/releases/download/1.26.0/xtool-<arch>.AppImage` | Official GitHub asset SHA-256 digests, verified on a `.part` temp file before it is moved into `~/.local/bin` |
+
+- Downloads are HTTPS-only (`curl --proto '=https'`), to temp files, and are **never executed before verification**.
+- `apt` steps run as WSL root but install only distro-signed packages from Ubuntu's repositories.
+- To update a pin: follow the “HOW TO UPDATE” comment at the top of `pins.rs` (release pages + `sha256sum` of the official artifacts), update the constants, and re-run the wizard step on a clean distro.
+- Residual trust: TLS to swift.org/GitHub, the pinned hashes themselves, and Ubuntu's archive signing keys. swift.org also publishes PGP signatures for the swiftly tarball; WSwift pins SHA-256 instead because the wizard runs non-interactively.
+
+---
+
 ## Development Status
 
 | Phase | Scope | Status |
