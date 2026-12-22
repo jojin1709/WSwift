@@ -4,6 +4,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
+import { isAllowedExternalUrl } from "./urlAllowlist";
+
+export { isAllowedExternalUrl };
+
 export interface AppError {
   code: string;
   message: string;
@@ -475,6 +479,9 @@ export async function pickXcodeXip(): Promise<string | null> {
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
+  if (!isAllowedExternalUrl(url)) {
+    throw new Error(`Refusing to open non-allowlisted URL: ${url}`);
+  }
   await openUrl(url);
 }
 

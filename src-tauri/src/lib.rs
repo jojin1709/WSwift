@@ -104,3 +104,70 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running WSwift");
 }
+
+#[cfg(test)]
+mod capability_tests {
+    /// The opener capability must enumerate exact hosts only — no `https://*`
+    /// or other wildcard URL scopes (security review H2).
+    #[test]
+    fn opener_scope_is_exact_hosts_only() {
+        let raw = include_str!("../capabilities/default.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let permissions = parsed["permissions"].as_array().unwrap();
+
+        let mut allowed_urls: Vec<String> = Vec::new();
+        for permission in permissions {
+            let text = permission.to_string();
+            if let Some(identifier) = permission.get("identifier").and_then(|v| v.as_str()) {
+                if identifier == "opener:allow-open-url" {
+                    for entry in permission["allow"].as_array().unwrap() {
+                        allowed_urls.push(
+                            entry["url"]
+                                .as_str()
+                                .expect("url scope must be a string")
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            // No wildcard capability strings anywhere except URL path suffixes.
+            assert!(
+                !text.contains("\"https://*\""),
+                "wildcard https scope must not exist: {text}"
+            );
+        }
+
+        assert!(!allowed_urls.is_empty(), "opener scope must not be empty");
+        let expected_hosts = [
+            "github.com",
+            "api.github.com",
+            "developer.apple.com",
+            "xcodereleases.com",
+            "swift.org",
+            "download.swift.org",
+            "visualstudio.microsoft.com",
+            "linkedin.com",
+        ];
+        for host in expected_hosts {
+            assert!(
+                allowed_urls
+                    .iter()
+                    .any(|u| u == &format!("https://{host}/*")
+                        || u == &format!("https://www.{host}/*")),
+                "opener allowlist must include exact host {host}: {allowed_urls:?}"
+            );
+        }
+        for url in &allowed_urls {
+            let Some(rest) = url.strip_prefix("https://") else {
+                panic!("opener scope must be https: {url}");
+            };
+            let host = rest.split('/').next().unwrap_or("");
+            assert!(!host.contains('*'), "wildcard host not allowed: {url}");
+            assert_eq!(
+                rest,
+                format!("{host}/*"),
+                "scope must be exact host + path wildcard: {url}"
+            );
+        }
+    }
+}

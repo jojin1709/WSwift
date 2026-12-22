@@ -16,7 +16,16 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://*" }
+        { "url": "https://github.com/*" },
+        { "url": "https://api.github.com/*" },
+        { "url": "https://developer.apple.com/*" },
+        { "url": "https://xcodereleases.com/*" },
+        { "url": "https://swift.org/*" },
+        { "url": "https://www.swift.org/*" },
+        { "url": "https://download.swift.org/*" },
+        { "url": "https://visualstudio.microsoft.com/*" },
+        { "url": "https://linkedin.com/*" },
+        { "url": "https://www.linkedin.com/*" }
       ]
     }
   ]
