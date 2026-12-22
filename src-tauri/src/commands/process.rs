@@ -7,13 +7,17 @@ use crate::models::{
 use crate::services::db::{now_unix_secs, Database};
 use crate::services::runner::ProcessRunner;
 
+use super::wsl::WslState;
+
 #[tauri::command]
 pub async fn start_run(
     app: AppHandle,
     runner: State<'_, ProcessRunner>,
+    db: State<'_, Database>,
+    wsl_state: State<'_, WslState>,
     request: StartRunRequest,
 ) -> Result<StartRunResponse, AppError> {
-    runner.start_run(app, request).await
+    runner.start_run(app, &db, &wsl_state, request).await
 }
 
 #[tauri::command]

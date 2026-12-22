@@ -20,7 +20,6 @@ import {
   addProject,
   attachUsbipdDevice,
   cancelCloudBuild,
-  convertToWslPath,
   createGithubRepo,
   createProject,
   createWslUser,
@@ -469,43 +468,18 @@ export function App() {
     try {
       const selected = await pickXcodeXip();
       if (!selected) return;
-      const wslPath = await convertToWslPath(selected);
       setWizardOpen(false);
       setLogsOpen(true);
-      const args = targetUser
-        ? [
-            "-d",
-            targetDistro,
-            "-u",
-            targetUser,
-            "-e",
-            "bash",
-            "-lc",
-            '[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"; export PATH="$HOME/.local/bin:$PATH"; xtool sdk install "$1"',
-            "--",
-            wslPath,
-          ]
-        : [
-            "-d",
-            targetDistro,
-            "-e",
-            "bash",
-            "-lc",
-            '[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"; export PATH="$HOME/.local/bin:$PATH"; xtool sdk install "$1"',
-            "--",
-            wslPath,
-          ];
       await startRun({
-        program: "wsl",
-        args,
-        label: `xtool sdk install (${targetDistro})`,
+        kind: { kind: "XtoolSdkInstall", xipPath: selected },
+        historyKind: "wizard",
       });
     } catch (err) {
       setDoctorError(
         isAppError(err) ? err.message : "Could not start Xcode.xip SDK install."
       );
     }
-  }, [startRun, targetDistro, targetUser]);
+  }, [startRun, targetDistro]);
 
   const handleCreateWslUser = useCallback(
     async (username: string) => {
@@ -931,11 +905,7 @@ export function App() {
   }, []);
 
   const handleTestRun = useCallback(() => {
-    void handleRunCommand({
-      program: "ping",
-      args: ["-n", "5", "127.0.0.1"],
-      label: "ping 127.0.0.1",
-    });
+    void handleRunCommand({ kind: "DevPing" });
   }, [handleRunCommand]);
 
   useShortcuts({
@@ -1358,9 +1328,7 @@ export function App() {
                   const busid = bindBusidPrompt;
                   setBindBusidPrompt(null);
                   void handleRunCommand({
-                    program: "usbipd",
-                    args: ["bind", "--busid", busid],
-                    label: `usbipd bind ${busid}`,
+                    kind: { kind: "UsbipdBind", busid },
                   });
                 }}
                 className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"

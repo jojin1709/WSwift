@@ -87,13 +87,44 @@ pub struct RunExitEvent {
     pub code: Option<i32>,
 }
 
+/// Structured run kinds: the frontend sends only a kind plus validated
+/// parameters (busid, project id, an xip path picked via dialog); Rust
+/// builds the program and argv itself. There is deliberately **no**
+/// free-form program/args/cwd surface anymore (security review H1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RunKind {
+    WslInstallUbuntu,
+    WslUpdate,
+    WslAptPrereqs,
+    WslInstallUsbmuxd,
+    InstallSwiftly,
+    InstallXtool,
+    XtoolSdkInstall {
+        xip_path: String,
+    },
+    UsbipdBind {
+        busid: String,
+    },
+    UsbipdAttach {
+        busid: String,
+    },
+    WingetInstallUsbipd,
+    SwiftBuild {
+        project_id: String,
+    },
+    SwiftRun {
+        project_id: String,
+    },
+    /// Diagnostic ping — debug builds only (absent in release).
+    #[cfg(debug_assertions)]
+    DevPing,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRunRequest {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: Option<String>,
-    pub label: Option<String>,
+    pub kind: RunKind,
     pub project_id: Option<String>,
     pub history_kind: Option<String>,
 }

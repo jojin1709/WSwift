@@ -10,10 +10,15 @@ use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
-use crate::commands::wsl::{decode_wsl_output, resolve_usbipd_path};
-use crate::models::{
-    AppError, RunExitEvent, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
+use std::path::{Path, PathBuf};
+
+use crate::commands::wsl::{
+    decode_wsl_output, resolve_usbipd_path, validate_busid, windows_to_wsl_path, WslState,
 };
+use crate::models::{
+    AppError, RunExitEvent, RunKind, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
+};
+use crate::services::db::Database;
 
 /// Windows creation flag to avoid flashing a console window.
 #[cfg(windows)]
@@ -25,11 +30,196 @@ const BATCH_MAX_LINES: usize = 50;
 /// Maximum time to wait before flushing buffered lines.
 const BATCH_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Executables explicitly permitted to be spawned from the frontend.
-/// `ping` is included for Phase 1 streaming diagnostics; `vswhere`, `usbipd`, and `winget` for Phase 2 checks/helpers.
-const ALLOWED_EXECUTABLES: &[&str] = &[
-    "swift", "wsl", "xtool", "git", "code", "ping", "vswhere", "usbipd", "winget",
-];
+/// Shell preamble so in-WSL run scripts find swiftly's Swift and ~/.local/bin/xtool.
+const WSL_ENV_PREAMBLE: &str =
+    "[ -f \"$HOME/.local/share/swiftly/env.sh\" ] && . \"$HOME/.local/share/swiftly/env.sh\"; export PATH=\"$HOME/.local/bin:$PATH\"; ";
+
+const APT_PREREQS_SCRIPT: &str = "set -e && apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y binutils ca-certificates curl git gnupg2 jq libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tar tzdata unzip zip zlib1g-dev";
+
+const SWIFTLY_INSTALL_SCRIPT: &str = r###"set -e && echo "[1/3] Downloading swiftly (official Swift installer)..." && TMP_DIR=$(mktemp -d) && cd "$TMP_DIR" && curl -fL -# "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz && tar -zxf swiftly.tar.gz && echo "[2/3] Initializing swiftly..." && ./swiftly init --quiet-shell-followup -y && ENV_LINE='[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"' && (grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.profile") && (grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf '\n%s\n' "$ENV_LINE" >> "$HOME/.bashrc") && . "$HOME/.local/share/swiftly/env.sh" && echo "[3/3] Downloading & installing Swift 6.4 (~1 GB, please wait)..." && swiftly install --use 6.4 && swift --version && rm -rf "$TMP_DIR""###;
+
+const XTOOL_INSTALL_SCRIPT: &str = r###"set -e && echo "[1/2] Downloading xtool AppImage..." && mkdir -p "$HOME/.local/bin" && curl -fL -# "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool.AppImage" && chmod +x "$HOME/.local/bin/xtool.AppImage" && echo "[2/2] Creating FUSE-free wrapper at ~/.local/bin/xtool..." && printf '#!/usr/bin/env bash\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\n' > "$HOME/.local/bin/xtool" && chmod +x "$HOME/.local/bin/xtool" && PATH_LINE='export PATH="$HOME/.local/bin:$PATH"' && (grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || printf '\n%s\n' "$PATH_LINE" >> "$HOME/.profile") && export PATH="$HOME/.local/bin:$PATH" && xtool --version"###;
+
+const USBMUXD_INSTALL_SCRIPT: &str =
+    "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils curl";
+
+/// A fully-resolved process to spawn, built by Rust from a [`RunKind`].
+#[derive(Debug, Clone)]
+pub struct BuiltRunSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub label: String,
+}
+
+/// Settings-derived context the run builder needs (target distro/user).
+#[derive(Debug, Clone, Default)]
+pub struct RunContext {
+    pub distro: Option<String>,
+    pub user: Option<String>,
+}
+
+fn require_distro(ctx: &RunContext) -> Result<String, AppError> {
+    ctx.distro
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            AppError::new(
+                "NEEDS_UBUNTU",
+                "Install and configure Ubuntu-24.04 in the Setup Wizard first.",
+            )
+        })
+}
+
+fn wsl_user_args(ctx: &RunContext, distro: &str, root: bool) -> Vec<String> {
+    let mut args = vec!["-d".to_string(), distro.to_string()];
+    if root {
+        args.push("-u".into());
+        args.push("root".into());
+    } else if let Some(user) = ctx.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        args.push("-u".into());
+        args.push(user.to_string());
+    }
+    args
+}
+
+fn wsl_bash_args(ctx: &RunContext, distro: &str, root: bool, script: &str) -> Vec<String> {
+    let mut args = wsl_user_args(ctx, distro, root);
+    args.extend_from_slice(&["-e".into(), "bash".into(), "-lc".into(), script.to_string()]);
+    args
+}
+
+/// Builds the exact program/argv for a structured run kind. This is the
+/// *only* place run argv is constructed — the frontend cannot inject
+/// arbitrary arguments, programs, or working directories (H1 fix).
+pub fn build_run_spec(kind: &RunKind, ctx: &RunContext) -> Result<BuiltRunSpec, AppError> {
+    let spec = |program: &str, args: Vec<String>, label: String| BuiltRunSpec {
+        program: program.to_string(),
+        args,
+        cwd: None,
+        label,
+    };
+    Ok(match kind {
+        RunKind::WslInstallUbuntu => spec(
+            "wsl",
+            ["--install", "-d", "Ubuntu-24.04", "--no-launch"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            "wsl --install Ubuntu-24.04 --no-launch".into(),
+        ),
+        RunKind::WslUpdate => spec("wsl", vec!["--update".into()], "wsl --update".into()),
+        RunKind::WingetInstallUsbipd => spec(
+            "winget",
+            ["install", "--exact", "dorssel.usbipd-win"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            "winget install usbipd-win".into(),
+        ),
+        RunKind::UsbipdBind { busid } => {
+            let busid = validate_busid(busid)?;
+            spec(
+                &resolve_usbipd_path(),
+                vec!["bind".into(), "--busid".into(), busid.clone()],
+                format!("usbipd bind {busid}"),
+            )
+        }
+        RunKind::UsbipdAttach { busid } => {
+            let busid = validate_busid(busid)?;
+            spec(
+                &resolve_usbipd_path(),
+                vec![
+                    "attach".into(),
+                    "--wsl".into(),
+                    "--busid".into(),
+                    busid.clone(),
+                ],
+                format!("usbipd attach {busid}"),
+            )
+        }
+        RunKind::SwiftBuild { .. } => spec("swift", vec!["build".into()], "swift build".into()),
+        RunKind::SwiftRun { .. } => spec("swift", vec!["run".into()], "swift run".into()),
+        RunKind::WslAptPrereqs => {
+            let distro = require_distro(ctx)?;
+            let script = format!("{WSL_ENV_PREAMBLE}{APT_PREREQS_SCRIPT}");
+            spec(
+                "wsl",
+                wsl_bash_args(ctx, &distro, true, &script),
+                format!("apt prereqs ({distro})"),
+            )
+        }
+        RunKind::WslInstallUsbmuxd => {
+            let distro = require_distro(ctx)?;
+            let script = format!("{WSL_ENV_PREAMBLE}{USBMUXD_INSTALL_SCRIPT}");
+            spec(
+                "wsl",
+                wsl_bash_args(ctx, &distro, true, &script),
+                format!("install usbmuxd ({distro})"),
+            )
+        }
+        RunKind::InstallSwiftly => {
+            let distro = require_distro(ctx)?;
+            let script = format!("{WSL_ENV_PREAMBLE}{SWIFTLY_INSTALL_SCRIPT}");
+            spec(
+                "wsl",
+                wsl_bash_args(ctx, &distro, false, &script),
+                format!("swiftly install 6.4 ({distro})"),
+            )
+        }
+        RunKind::InstallXtool => {
+            let distro = require_distro(ctx)?;
+            let script = format!("{WSL_ENV_PREAMBLE}{XTOOL_INSTALL_SCRIPT}");
+            spec(
+                "wsl",
+                wsl_bash_args(ctx, &distro, false, &script),
+                format!("install xtool ({distro})"),
+            )
+        }
+        RunKind::XtoolSdkInstall { xip_path } => {
+            let distro = require_distro(ctx)?;
+            if xip_path.trim().is_empty() {
+                return Err(AppError::new(
+                    "INVALID_PATH",
+                    "Choose a downloaded Xcode.xip file first.",
+                ));
+            }
+            let wsl_path = windows_to_wsl_path(xip_path)?;
+            let script = format!("{WSL_ENV_PREAMBLE}xtool sdk install \"$1\"");
+            let mut args = wsl_bash_args(ctx, &distro, false, &script);
+            args.push("--".into());
+            args.push(wsl_path);
+            spec("wsl", args, format!("xtool sdk install ({distro})"))
+        }
+        #[cfg(debug_assertions)]
+        RunKind::DevPing => spec(
+            "ping",
+            ["-n", "5", "127.0.0.1"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            "ping 127.0.0.1".into(),
+        ),
+    })
+}
+
+/// Resolves the working directory for project-scoped kinds (SwiftBuild/
+/// SwiftRun) from the registered project — the only cwd a run can have,
+/// so a run can never execute inside an arbitrary folder.
+pub fn resolve_project_cwd(db: &Database, project_id: &str) -> Result<PathBuf, AppError> {
+    let project = db.get_project(project_id)?.ok_or_else(|| {
+        AppError::new(
+            "PROJECT_NOT_FOUND",
+            "That project is no longer registered in WSwift.",
+        )
+    })?;
+    crate::services::paths::canonical_clean(Path::new(&project.path)).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })
+}
 
 /// Event names emitted to the frontend.
 pub const EVENT_RUN_LOG: &str = "run:log";
@@ -194,80 +384,45 @@ impl ProcessRunner {
         }
     }
 
-    pub fn validate_program(program: &str) -> Result<String, AppError> {
-        let trimmed = program.trim();
-        if trimmed.is_empty() {
-            return Err(AppError::new(
-                "EMPTY_PROGRAM",
-                "No command was provided to run.",
-            ));
-        }
-
-        // Normalize bare executable name (reject paths so callers cannot bypass allowlist).
-        if trimmed.contains('/') || trimmed.contains('\\') {
-            return Err(AppError::new(
-                "DISALLOWED_PROGRAM",
-                format!("Executable path '{trimmed}' is not allowed."),
-            )
-            .with_steps(vec![
-                "Use a bare allowlisted command name (swift, wsl, xtool, git, code, ping, vswhere, usbipd, winget).".into(),
-            ]));
-        }
-
-        let normalized = trimmed.to_ascii_lowercase();
-        let without_exe = normalized.strip_suffix(".exe").unwrap_or(&normalized);
-
-        if !ALLOWED_EXECUTABLES.contains(&without_exe) {
-            return Err(AppError::new(
-                "DISALLOWED_PROGRAM",
-                format!("Command '{trimmed}' is not on the WSwift allowlist."),
-            )
-            .with_steps(vec![
-                "Only swift, wsl, xtool, git, code, ping, vswhere, usbipd, and winget can be run directly."
-                    .into(),
-            ]));
-        }
-
-        Ok(without_exe.to_string())
-    }
-
     pub async fn start_run(
         &self,
         app: AppHandle,
+        db: &Database,
+        wsl_state: &WslState,
         request: StartRunRequest,
     ) -> Result<StartRunResponse, AppError> {
-        let program = Self::validate_program(&request.program)?;
+        let ctx = RunContext {
+            distro: wsl_state.get_target(),
+            user: wsl_state.get_user(),
+        };
+        let mut spec = build_run_spec(&request.kind, &ctx)?;
+        let program = spec.program.clone();
         let is_wsl = program == "wsl";
         let run_id = Uuid::new_v4().to_string();
-        let label = request.label.unwrap_or_else(|| {
-            if request.args.is_empty() {
-                program.clone()
-            } else {
-                format!("{} {}", program, request.args.join(" "))
+        let label = spec.label.clone();
+
+        // Project-scoped kinds run inside their registered project root —
+        // the only cwd a frontend-initiated run can ever have.
+        let project_id_for_kind = match &request.kind {
+            RunKind::SwiftBuild { project_id } | RunKind::SwiftRun { project_id } => {
+                Some(project_id.clone())
             }
-        });
+            _ => None,
+        };
+        if let Some(project_id) = project_id_for_kind {
+            spec.cwd = Some(resolve_project_cwd(db, &project_id)?);
+        }
 
         let executable_path = resolve_executable_path(&program);
         let mut cmd = Command::new(&executable_path);
-        cmd.args(&request.args)
+        cmd.args(&spec.args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::null())
             .kill_on_drop(true);
 
-        if let Some(cwd) = request.cwd.as_deref() {
-            let trimmed = cwd.trim();
-            if !trimmed.is_empty() {
-                let path = crate::services::paths::canonical_clean(std::path::Path::new(trimmed))
-                    .map_err(|err| {
-                    AppError::new(
-                        "INVALID_CWD",
-                        "The working folder for this command could not be found.",
-                    )
-                    .with_raw(err.to_string())
-                })?;
-                cmd.current_dir(path);
-            }
+        if let Some(cwd) = &spec.cwd {
+            cmd.current_dir(cwd);
         }
 
         #[cfg(windows)]
@@ -451,7 +606,9 @@ async fn kill_process_tree(pid: u32) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessRunner, StreamLineDecoder};
+    use super::{build_run_spec, resolve_project_cwd, RunContext, StreamLineDecoder};
+    use crate::models::RunKind;
+    use crate::services::db::Database;
 
     fn to_utf16le(s: &str, with_bom: bool) -> Vec<u8> {
         let mut out = Vec::new();
@@ -465,30 +622,150 @@ mod tests {
     }
 
     #[test]
-    fn allows_listed_executables() {
-        assert_eq!(ProcessRunner::validate_program("ping").unwrap(), "ping");
+    fn builds_fixed_argv_for_simple_kinds() {
+        let ctx = RunContext::default();
+        let ubuntu = build_run_spec(&RunKind::WslInstallUbuntu, &ctx).unwrap();
+        assert_eq!(ubuntu.program, "wsl");
         assert_eq!(
-            ProcessRunner::validate_program("SWIFT.EXE").unwrap(),
-            "swift"
+            ubuntu.args,
+            vec!["--install", "-d", "Ubuntu-24.04", "--no-launch"]
         );
-        assert_eq!(ProcessRunner::validate_program("wsl").unwrap(), "wsl");
-        assert_eq!(ProcessRunner::validate_program("xtool").unwrap(), "xtool");
-        assert_eq!(ProcessRunner::validate_program("git").unwrap(), "git");
-        assert_eq!(ProcessRunner::validate_program("code").unwrap(), "code");
+        assert!(ubuntu.cwd.is_none());
+
+        let winget = build_run_spec(&RunKind::WingetInstallUsbipd, &ctx).unwrap();
+        assert_eq!(winget.program, "winget");
         assert_eq!(
-            ProcessRunner::validate_program("vswhere").unwrap(),
-            "vswhere"
+            winget.args,
+            vec!["install", "--exact", "dorssel.usbipd-win"]
         );
-        assert_eq!(ProcessRunner::validate_program("usbipd").unwrap(), "usbipd");
-        assert_eq!(ProcessRunner::validate_program("winget").unwrap(), "winget");
+
+        let upd = build_run_spec(&RunKind::WslUpdate, &ctx).unwrap();
+        assert_eq!(upd.args, vec!["--update"]);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn builds_dev_ping_only_in_debug() {
+        let spec = build_run_spec(&RunKind::DevPing, &RunContext::default()).unwrap();
+        assert_eq!(spec.program, "ping");
+        assert_eq!(spec.args, vec!["-n", "5", "127.0.0.1"]);
     }
 
     #[test]
-    fn rejects_unlisted_or_path_executables() {
-        assert!(ProcessRunner::validate_program("powershell").is_err());
-        assert!(ProcessRunner::validate_program("cmd").is_err());
-        assert!(ProcessRunner::validate_program("C:\\Windows\\System32\\ping.exe").is_err());
-        assert!(ProcessRunner::validate_program("").is_err());
+    fn wsl_kinds_require_a_distro_and_pass_user_as_argv() {
+        // No distro configured: clear error, nothing spawned.
+        let err = build_run_spec(&RunKind::InstallSwiftly, &RunContext::default()).unwrap_err();
+        assert_eq!(err.code, "NEEDS_UBUNTU");
+
+        let ctx = RunContext {
+            distro: Some("Ubuntu-24.04".into()),
+            user: Some("jojin".into()),
+        };
+        let spec = build_run_spec(&RunKind::InstallSwiftly, &ctx).unwrap();
+        assert_eq!(spec.program, "wsl");
+        // Distro/user are separate argv entries, never interpolated into the script.
+        assert_eq!(&spec.args[0..4], ["-d", "Ubuntu-24.04", "-u", "jojin"]);
+        assert_eq!(&spec.args[4..7], ["-e", "bash", "-lc"]);
+        assert!(!spec.args[7].contains("Ubuntu-24.04"));
+        assert!(!spec.args[7].contains("jojin"));
+
+        // Root kinds use root explicitly.
+        let apt = build_run_spec(&RunKind::WslAptPrereqs, &ctx).unwrap();
+        assert_eq!(&apt.args[2..4], ["-u", "root"]);
+    }
+
+    #[test]
+    fn xtool_sdk_install_converts_path_and_passes_it_as_argv() {
+        let ctx = RunContext {
+            distro: Some("Ubuntu-24.04".into()),
+            user: None,
+        };
+        let kind = RunKind::XtoolSdkInstall {
+            xip_path: r"\\?\C:\Users\jojin\Downloads\Xcode.xip".into(),
+        };
+        let spec = build_run_spec(&kind, &ctx).unwrap();
+        assert_eq!(spec.args[spec.args.len() - 2], "--");
+        assert_eq!(
+            spec.args.last().unwrap(),
+            "/mnt/c/Users/jojin/Downloads/Xcode.xip"
+        );
+        // Empty path rejected.
+        assert!(build_run_spec(
+            &RunKind::XtoolSdkInstall {
+                xip_path: "  ".into()
+            },
+            &ctx
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn usbipd_kinds_validate_busid_strictly() {
+        let ctx = RunContext::default();
+        let bind = build_run_spec(
+            &RunKind::UsbipdBind {
+                busid: "2-4".into(),
+            },
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(bind.args, vec!["bind", "--busid", "2-4"]);
+        assert!(bind.program.ends_with("usbipd") || bind.program.ends_with("usbipd.exe"));
+
+        for bad in ["", "2-4; rm -rf /", "usb", "2-4 && evil", "../1-2"] {
+            assert!(
+                build_run_spec(&RunKind::UsbipdBind { busid: bad.into() }, &ctx).is_err(),
+                "busid {bad:?} must be rejected"
+            );
+            assert!(
+                build_run_spec(&RunKind::UsbipdAttach { busid: bad.into() }, &ctx).is_err(),
+                "busid {bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn swift_kinds_have_no_cwd_until_resolved_from_registry() {
+        let ctx = RunContext::default();
+        let build = build_run_spec(
+            &RunKind::SwiftBuild {
+                project_id: "p1".into(),
+            },
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(build.program, "swift");
+        assert_eq!(build.args, vec!["build"]);
+        assert!(build.cwd.is_none());
+    }
+
+    #[test]
+    fn resolve_project_cwd_uses_registered_project_root() {
+        use crate::models::{Project, ProjectKind};
+        let db = Database::open_in_memory().unwrap();
+        let base = std::env::temp_dir().join(format!("wswift_runner_cwd_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let path_str = base.to_string_lossy().into_owned();
+        db.insert_project(&Project {
+            id: "p1".into(),
+            name: "Demo".into(),
+            path: path_str,
+            kind: ProjectKind::SwiftPackage,
+            created_at: 1,
+            last_opened_at: 1,
+            github_repo: None,
+            last_cloud_run_id: None,
+            last_cloud_status: None,
+            last_cloud_minutes: None,
+        })
+        .unwrap();
+
+        let cwd = resolve_project_cwd(&db, "p1").unwrap();
+        assert!(cwd.starts_with(crate::services::paths::clean_path(&base)));
+
+        let err = resolve_project_cwd(&db, "no-such-project").unwrap_err();
+        assert_eq!(err.code, "PROJECT_NOT_FOUND");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

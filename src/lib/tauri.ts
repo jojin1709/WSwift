@@ -49,11 +49,28 @@ export interface RunExitEvent {
   code: number | null;
 }
 
+/**
+ * Structured run kinds — the frontend sends only a kind plus validated
+ * parameters; Rust builds the program and argv itself. There is no
+ * free-form program/args/cwd surface (security review H1).
+ */
+export type RunKind =
+  | "WslInstallUbuntu"
+  | "WslUpdate"
+  | "WslAptPrereqs"
+  | "WslInstallUsbmuxd"
+  | "InstallSwiftly"
+  | "InstallXtool"
+  | "WingetInstallUsbipd"
+  | "DevPing"
+  | { kind: "XtoolSdkInstall"; xipPath: string }
+  | { kind: "UsbipdBind"; busid: string }
+  | { kind: "UsbipdAttach"; busid: string }
+  | { kind: "SwiftBuild"; projectId: string }
+  | { kind: "SwiftRun"; projectId: string };
+
 export interface StartRunRequest {
-  program: string;
-  args: string[];
-  cwd?: string;
-  label?: string;
+  kind: RunKind;
   projectId?: string | null;
   historyKind?: string;
 }

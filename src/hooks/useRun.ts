@@ -234,7 +234,11 @@ export function useRun(): UseRunResult {
         setActiveRunId(res.runId);
         recordStartQuietly({
           id: res.runId,
-          projectId: request.projectId ?? null,
+          projectId:
+            request.projectId ??
+            (typeof request.kind === "object" && "projectId" in request.kind
+              ? request.kind.projectId
+              : null),
           kind: request.historyKind ?? "run",
           label: res.label,
         });

@@ -17,6 +17,7 @@ import {
 import {
   isAppError,
   type AppError,
+  type RunKind,
   type StartRunRequest,
   type UsbipDevice,
 } from "@/lib/tauri";
@@ -53,44 +54,6 @@ const STEPS = [
 ] as const;
 
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,30}$/;
-
-const UBUNTU_2404_SWIFT_APT_SCRIPT =
-  "set -e && apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y binutils ca-certificates curl git gnupg2 jq libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tar tzdata unzip zip zlib1g-dev";
-
-const SWIFTLY_USER_INSTALL_SCRIPT = [
-  "set -e",
-  'echo "[1/3] Downloading swiftly (official Swift installer)..."',
-  "TMP_DIR=$(mktemp -d)",
-  'cd "$TMP_DIR"',
-  'curl -fL -# "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz',
-  "tar -zxf swiftly.tar.gz",
-  'echo "[2/3] Initializing swiftly..."',
-  "./swiftly init --quiet-shell-followup -y",
-  'ENV_LINE=\'[ -f "$HOME/.local/share/swiftly/env.sh" ] && . "$HOME/.local/share/swiftly/env.sh"\'',
-  'grep -qF "swiftly/env.sh" "$HOME/.profile" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.profile"',
-  'grep -qF "swiftly/env.sh" "$HOME/.bashrc" 2>/dev/null || printf \'\\n%s\\n\' "$ENV_LINE" >> "$HOME/.bashrc"',
-  '. "$HOME/.local/share/swiftly/env.sh"',
-  'echo "[3/3] Downloading & installing Swift 6.4 (~1 GB, please wait)..."',
-  "swiftly install --use 6.4",
-  "swift --version",
-  'rm -rf "$TMP_DIR"',
-].join(" && ");
-
-const XTOOL_USER_INSTALL_SCRIPT = [
-  "set -e",
-  'echo "[1/2] Downloading xtool AppImage..."',
-  'mkdir -p "$HOME/.local/bin"',
-  'curl -fL -# "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool.AppImage"',
-  'chmod +x "$HOME/.local/bin/xtool.AppImage"',
-  'echo "[2/2] Creating FUSE-free wrapper at ~/.local/bin/xtool..."',
-  'printf \'#!/usr/bin/env bash\\nexec "$HOME/.local/bin/xtool.AppImage" --appimage-extract-and-run "$@"\\n\' > "$HOME/.local/bin/xtool"',
-  'chmod +x "$HOME/.local/bin/xtool"',
-  'PATH_LINE=\'export PATH="$HOME/.local/bin:$PATH"\'',
-  'grep -qF "$PATH_LINE" "$HOME/.profile" 2>/dev/null || printf \'\\n%s\\n\' "$PATH_LINE" >> "$HOME/.profile"',
-  'grep -qF "$PATH_LINE" "$HOME/.bashrc" 2>/dev/null || printf \'\\n%s\\n\' "$PATH_LINE" >> "$HOME/.bashrc"',
-  'export PATH="$HOME/.local/bin:$PATH"',
-  "xtool --version",
-].join(" && ");
 
 function getUsernameDisabledReason(
   targetDistro: string | null,
@@ -196,10 +159,10 @@ export function SetupWizard({
   const showUacSpinner =
     isRunRunning && (waitingForUac || isUacCommandLabel(activeRun.label));
 
-  const runFromWizard = async (request: StartRunRequest, needsAdmin = false) => {
+  const runFromWizard = async (kind: RunKind, needsAdmin = false) => {
     setRunStartedHere(true);
     setWaitingForUac(needsAdmin);
-    await onRunCommand({ ...request, historyKind: "wizard" });
+    await onRunCommand({ kind, historyKind: "wizard" });
   };
 
   const handleCreateUser = async () => {
@@ -366,14 +329,7 @@ export function SetupWizard({
                     type="button"
                     disabled={isStartingRun}
                     onClick={() =>
-                      void runFromWizard(
-                        {
-                          program: "wsl",
-                          args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
-                          label: "wsl --install Ubuntu-24.04 --no-launch",
-                        },
-                        false
-                      )
+                      void runFromWizard("WslInstallUbuntu", false)
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
                   >
@@ -450,20 +406,7 @@ export function SetupWizard({
                     type="button"
                     disabled={stepDisabledReason !== null}
                     onClick={() =>
-                      void runFromWizard({
-                        program: "wsl",
-                        args: [
-                          "-d",
-                          targetDistro ?? "",
-                          "-u",
-                          "root",
-                          "-e",
-                          "bash",
-                          "-lc",
-                          UBUNTU_2404_SWIFT_APT_SCRIPT,
-                        ],
-                        label: `apt prereqs (${targetDistro})`,
-                      })
+                      void runFromWizard("WslAptPrereqs")
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                   >
@@ -474,29 +417,7 @@ export function SetupWizard({
                     type="button"
                     disabled={stepDisabledReason !== null}
                     onClick={() =>
-                      void runFromWizard({
-                        program: "wsl",
-                        args: targetUser
-                          ? [
-                              "-d",
-                              targetDistro ?? "",
-                              "-u",
-                              targetUser,
-                              "-e",
-                              "bash",
-                              "-lc",
-                              SWIFTLY_USER_INSTALL_SCRIPT,
-                            ]
-                          : [
-                              "-d",
-                              targetDistro ?? "",
-                              "-e",
-                              "bash",
-                              "-lc",
-                              SWIFTLY_USER_INSTALL_SCRIPT,
-                            ],
-                        label: `swiftly install 6.4 (${targetDistro})`,
-                      })
+                      void runFromWizard("InstallSwiftly")
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
                   >
@@ -530,14 +451,7 @@ export function SetupWizard({
                     type="button"
                     disabled={isStartingRun}
                     onClick={() =>
-                      void runFromWizard(
-                        {
-                          program: "winget",
-                          args: ["install", "--exact", "dorssel.usbipd-win"],
-                          label: "winget install usbipd-win",
-                        },
-                        true
-                      )
+                      void runFromWizard("WingetInstallUsbipd", true)
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
                   >
@@ -629,20 +543,7 @@ export function SetupWizard({
                     type="button"
                     disabled={stepDisabledReason !== null}
                     onClick={() =>
-                      void runFromWizard({
-                        program: "wsl",
-                        args: [
-                          "-d",
-                          targetDistro ?? "",
-                          "-u",
-                          "root",
-                          "-e",
-                          "bash",
-                          "-lc",
-                          "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils curl",
-                        ],
-                        label: `install usbmuxd (${targetDistro})`,
-                      })
+                      void runFromWizard("WslInstallUsbmuxd")
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                   >
@@ -653,29 +554,7 @@ export function SetupWizard({
                     type="button"
                     disabled={stepDisabledReason !== null}
                     onClick={() =>
-                      void runFromWizard({
-                        program: "wsl",
-                        args: targetUser
-                          ? [
-                              "-d",
-                              targetDistro ?? "",
-                              "-u",
-                              targetUser,
-                              "-e",
-                              "bash",
-                              "-lc",
-                              XTOOL_USER_INSTALL_SCRIPT,
-                            ]
-                          : [
-                              "-d",
-                              targetDistro ?? "",
-                              "-e",
-                              "bash",
-                              "-lc",
-                              XTOOL_USER_INSTALL_SCRIPT,
-                            ],
-                        label: `install xtool (${targetDistro})`,
-                      })
+                      void runFromWizard("InstallXtool")
                     }
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
                   >

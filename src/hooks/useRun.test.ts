@@ -61,19 +61,11 @@ describe("useRun", () => {
     });
 
     await act(async () => {
-      const id = await result.current.startRun({
-        program: "ping",
-        args: ["-n", "5", "127.0.0.1"],
-        label: "ping 127.0.0.1",
-      });
+      const id = await result.current.startRun({ kind: "DevPing" });
       expect(id).toBe("run-1");
     });
 
-    expect(mockStartRun).toHaveBeenCalledWith({
-      program: "ping",
-      args: ["-n", "5", "127.0.0.1"],
-      label: "ping 127.0.0.1",
-    });
+    expect(mockStartRun).toHaveBeenCalledWith({ kind: "DevPing" });
     expect(result.current.activeRunId).toBe("run-1");
     expect(result.current.runs).toHaveLength(1);
     expect(result.current.runs[0].status).toBe("running");
@@ -110,7 +102,7 @@ describe("useRun", () => {
     const { result } = renderHook(() => useRun());
 
     await act(async () => {
-      await result.current.startRun({ program: "ping", args: ["-n", "5", "127.0.0.1"] });
+      await result.current.startRun({ kind: "DevPing" });
     });
 
     await act(async () => {
@@ -143,7 +135,7 @@ describe("useRun", () => {
     });
 
     await act(async () => {
-      await result.current.startRun({ program: "ping", args: [] });
+      await result.current.startRun({ kind: "DevPing" });
     });
 
     act(() => {
@@ -166,8 +158,8 @@ describe("useRun", () => {
 
   it("surfaces AppError when start_run fails", async () => {
     mockStartRun.mockRejectedValueOnce({
-      code: "DISALLOWED_PROGRAM",
-      message: "Command 'cmd' is not on the WSwift allowlist.",
+      code: "NEEDS_UBUNTU",
+      message: "Install and configure Ubuntu-24.04 in the Setup Wizard first.",
       raw: null,
       steps: [],
     });
@@ -175,11 +167,11 @@ describe("useRun", () => {
     const { result } = renderHook(() => useRun());
 
     await act(async () => {
-      const id = await result.current.startRun({ program: "cmd", args: [] });
+      const id = await result.current.startRun({ kind: "InstallSwiftly" });
       expect(id).toBeNull();
     });
 
-    expect(result.current.error?.code).toBe("DISALLOWED_PROGRAM");
+    expect(result.current.error?.code).toBe("NEEDS_UBUNTU");
     expect(result.current.runs).toHaveLength(0);
 
     act(() => {

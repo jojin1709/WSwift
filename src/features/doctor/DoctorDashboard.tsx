@@ -19,6 +19,7 @@ import type {
   DoctorStatus,
   Project,
   ProjectFileEvent,
+  RunKind,
   StartRunRequest,
 } from "@/lib/tauri";
 
@@ -50,7 +51,7 @@ interface DoctorDashboardProps {
 interface AdminPrompt {
   title: string;
   reason: string;
-  command: StartRunRequest;
+  command: RunKind;
 }
 
 const OPTIONAL_CHECK_IDS = new Set(["swift_windows", "github_token"]);
@@ -148,11 +149,7 @@ export function DoctorDashboard({
             title: "Install usbipd-win via winget",
             reason:
               "Windows asks for administrator permission (UAC) because usbipd-win installs a kernel driver to share USB devices like your iPhone with WSL2.",
-            command: {
-              program: "winget",
-              args: ["install", "--exact", "dorssel.usbipd-win"],
-              label: "winget install usbipd-win",
-            },
+            command: "WingetInstallUsbipd",
           });
           return;
         }
@@ -166,11 +163,7 @@ export function DoctorDashboard({
           title: "Install Ubuntu 24.04 for WSL2",
           reason:
             "Windows asks for administrator permission (UAC) because installing WSL2 / Ubuntu enables Linux virtualization components.",
-          command: {
-            program: "wsl",
-            args: ["--install", "-d", "Ubuntu-24.04", "--no-launch"],
-            label: "wsl --install Ubuntu-24.04 --no-launch",
-          },
+          command: "WslInstallUbuntu",
         });
         return;
       case "runWslUpdate":
@@ -178,11 +171,7 @@ export function DoctorDashboard({
           title: "Update WSL2 kernel",
           reason:
             "Updating the WSL2 kernel enables USBIPD passthrough for iPhone connections and may request administrator permission (UAC).",
-          command: {
-            program: "wsl",
-            args: ["--update"],
-            label: "wsl --update",
-          },
+          command: "WslUpdate",
         });
         return;
       case "runWslSwiftInstall":
@@ -193,20 +182,7 @@ export function DoctorDashboard({
           onOpenWizard(0);
           return;
         }
-        void onRunCommand({
-          program: "wsl",
-          args: [
-            "-d",
-            targetDistro,
-            "-u",
-            "root",
-            "-e",
-            "bash",
-            "-lc",
-            "apt-get update && apt-get -o DPkg::Lock::Timeout=60 install -y usbmuxd libimobiledevice-utils",
-          ],
-          label: `install usbmuxd (${targetDistro})`,
-        });
+        void onRunCommand({ kind: "WslInstallUsbmuxd" });
         return;
       case "runXtoolInstall":
         onOpenWizard(targetDistro ? 3 : 0);
@@ -547,7 +523,7 @@ export function DoctorDashboard({
                 onClick={() => {
                   const cmd = adminPrompt.command;
                   setAdminPrompt(null);
-                  void onRunCommand(cmd);
+                  void onRunCommand({ kind: cmd });
                 }}
                 className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
               >
