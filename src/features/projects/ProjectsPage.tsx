@@ -11,6 +11,7 @@ import {
   Terminal,
   X,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
 import {
   isAppError,
@@ -34,6 +35,19 @@ interface ProjectsPageProps {
 }
 
 const PROJECT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
+
+/** True when any path segment is a OneDrive folder (`OneDrive`, `OneDrive - Personal`, ...). */
+function isInsideOneDrive(path: string): boolean {
+  const cleaned = path.replace(/^\\\\\?\\/, "").replace(/\//g, "\\").toLowerCase();
+  return cleaned
+    .split("\\")
+    .some(
+      (segment) =>
+        segment === "onedrive" ||
+        segment.startsWith("onedrive ") ||
+        segment.startsWith("onedrive-")
+    );
+}
 
 export function ProjectsPage({
   projects,
@@ -198,6 +212,25 @@ export function ProjectsPage({
                     >
                       {project.path}
                     </p>
+                    {isInsideOneDrive(project.path) && (
+                      <p
+                        role="alert"
+                        className="mt-2 flex items-start gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-warn)]/40 bg-[var(--color-warn)]/10 px-2.5 py-2 text-[11px] leading-relaxed text-[var(--color-warn)]"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          This project is inside OneDrive. Syncing and file
+                          locking there can break git, SwiftPM and WSL paths.
+                          Move it to{" "}
+                          <code className="font-mono">C:\wswift-projects</code>{" "}
+                          (or another local folder outside OneDrive), then
+                          remove and re-add it here.
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -359,6 +392,23 @@ export function ProjectsPage({
                   Browse
                 </button>
               </div>
+              {parentDir.trim().length > 0 && isInsideOneDrive(parentDir) && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--color-warn)]"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    That folder is inside OneDrive, which can break git,
+                    SwiftPM and WSL builds. Pick a local folder instead,
+                    recommended:{" "}
+                    <code className="font-mono">C:\wswift-projects</code>.
+                  </span>
+                </p>
+              )}
             </div>
 
             {error && (
