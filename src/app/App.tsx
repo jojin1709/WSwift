@@ -8,6 +8,8 @@ import { SetupWizard } from "@/features/doctor/SetupWizard";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { CloudPage } from "@/features/cloud/CloudPage";
 import { BuildPage } from "@/features/build/BuildPage";
+import { CommandPalette } from "@/features/palette/CommandPalette";
+import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
@@ -182,6 +184,7 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
 
@@ -853,7 +856,7 @@ export function App() {
   }, []);
 
   const handleOpenPalette = useCallback(() => {
-    // Command palette modal will be implemented in Phase 6.
+    setPaletteOpen((prev) => !prev);
   }, []);
 
   const handleToggleLogs = useCallback(() => {
@@ -890,6 +893,107 @@ export function App() {
       : null);
 
   const combinedError = doctorError ?? runError?.message ?? null;
+
+  const paletteCommands: PaletteCommand[] = [
+    { id: "go-dashboard", label: "Go to Dashboard", group: "Go to page", keywords: "doctor home", run: () => setActivePage("dashboard") },
+    { id: "go-projects", label: "Go to Projects", group: "Go to page", keywords: "swiftpm folders", run: () => setActivePage("projects") },
+    { id: "go-build", label: "Go to Build History", group: "Go to page", keywords: "history runs log", run: () => setActivePage("build") },
+    { id: "go-devices", label: "Go to Devices", group: "Go to page", keywords: "iphone usbipd usb", run: () => setActivePage("devices") },
+    { id: "go-cloud", label: "Go to Cloud", group: "Go to page", keywords: "github actions mac build", run: () => setActivePage("cloud") },
+    { id: "go-editor", label: "Go to Quick Editor", group: "Go to page", keywords: "code monaco swift file", run: () => setActivePage("editor") },
+    { id: "go-settings", label: "Go to Settings", group: "Go to page", keywords: "preferences wsl editor appearance", run: () => setActivePage("settings") },
+    {
+      id: "build-cloud",
+      label: "Build on Cloud Mac",
+      group: "Actions",
+      keywords: "github actions macos ipa",
+      disabled: !activeProject || !githubAuth.authenticated || !activeProject.githubRepo,
+      hint: !activeProject
+        ? "Select a project first"
+        : !githubAuth.authenticated
+          ? "Save a GitHub token on the Cloud page first"
+          : "Link a GitHub repo on the Cloud page first",
+      run: () => {
+        setActivePage("cloud");
+        void handleStartCloudBuild();
+      },
+    },
+    {
+      id: "recheck-doctor",
+      label: "Re-check Doctor",
+      group: "Actions",
+      keywords: "environment checks refresh diagnostics",
+      run: () => void handleRecheckAll(),
+    },
+    {
+      id: "open-wizard",
+      label: "Open Setup Wizard",
+      group: "Actions",
+      keywords: "install ubuntu swift xtool setup first run",
+      run: () => handleOpenWizard(0),
+    },
+    {
+      id: "open-vscode",
+      label: "Open in VS Code",
+      group: "Actions",
+      keywords: "editor external",
+      disabled: !activeProject,
+      hint: "Select a project first",
+      run: () => activeProject && void handleOpenVsCode(activeProject.id),
+    },
+    {
+      id: "open-folder",
+      label: "Open project folder",
+      group: "Actions",
+      keywords: "explorer files finder",
+      disabled: !activeProject,
+      hint: "Select a project first",
+      run: () => activeProject && void handleOpenFolder(activeProject.id),
+    },
+    {
+      id: "open-editor",
+      label: "Open quick editor",
+      group: "Actions",
+      keywords: "monaco edit swift ctrl s",
+      shortcut: "Ctrl+S",
+      disabled: !activeProject,
+      hint: "Select a project first",
+      run: () => setActivePage("editor"),
+    },
+    {
+      id: "toggle-logs",
+      label: "Toggle logs drawer",
+      group: "View",
+      keywords: "terminal output console",
+      shortcut: "Ctrl+`",
+      run: handleToggleLogs,
+    },
+    {
+      id: "toggle-sidebar",
+      label: "Toggle status sidebar",
+      group: "View",
+      keywords: "right panel iphone cloud wsl cards",
+      shortcut: "Ctrl+B",
+      run: handleToggleSidebar,
+    },
+    {
+      id: "sign-out-github",
+      label: "Sign out of GitHub",
+      group: "Actions",
+      keywords: "token logout disconnect credential",
+      disabled: !githubAuth.authenticated,
+      hint: "Not signed in to GitHub",
+      run: () => void handleDeleteGithubToken(),
+    },
+    ...projects.slice(0, 5).map((project) => ({
+      id: `switch-project-${project.id}`,
+      label: `Switch to ${project.name}`,
+      group: "Recent projects",
+      keywords: `${project.kind} ${project.path}`,
+      hint: project.id === activeProjectId ? "Active" : undefined,
+      run: () => void handleSetActiveProject(project.id),
+    })),
+  ];
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]">
@@ -1046,6 +1150,12 @@ export function App() {
           />
         )}
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+      />
 
       <SetupWizard
         key={wizardStep}
