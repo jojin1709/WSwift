@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ShieldAlert, Loader2 } from "lucide-react";
+import { ShieldAlert, Loader2, Wand2, X } from "lucide-react";
 import { Titlebar } from "./Titlebar";
 import { Rail, type NavPage } from "./Rail";
 import { Sidebar } from "./Sidebar";
@@ -125,6 +125,9 @@ function cloudRunSummary(args: {
   return lines.join("\n");
 }
 
+/** Doctor checks that are nice-to-have, not required for first-run setup. */
+const OPTIONAL_CHECK_IDS = new Set(["swift_windows", "github_token"]);
+
 const DEFAULT_APP_SETTINGS: AppSettings = {
   wslDistro: null,
   wslUser: null,
@@ -149,6 +152,7 @@ export function App() {
   const [doctorError, setDoctorError] = useState<string | null>(null);
 
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [runHistory, setRunHistory] = useState<RunHistoryEntry[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -217,6 +221,8 @@ export function App() {
       if (loaded.wslUser) setTargetUser(loaded.wslUser);
     } catch {
       // Ignore outside Tauri runtime
+    } finally {
+      setSettingsLoaded(true);
     }
   }, []);
 
@@ -900,6 +906,16 @@ export function App() {
     setWizardOpen(true);
   }, []);
 
+  const handleFinishWizard = useCallback(() => {
+    setWizardOpen(false);
+    void handleSaveAppSetting("wizard_completed", "true").catch(() => {});
+  }, [handleSaveAppSetting]);
+
+  const handleDismissSetupBanner = useCallback(() => {
+    setAppSettings((prev) => ({ ...prev, setupBannerDismissed: true }));
+    void handleSaveAppSetting("setup_banner_dismissed", "true").catch(() => {});
+  }, [handleSaveAppSetting]);
+
   const handleOpenPalette = useCallback(() => {
     setPaletteOpen((prev) => !prev);
   }, []);
@@ -938,6 +954,16 @@ export function App() {
       : null);
 
   const combinedError = doctorError ?? runError?.message ?? null;
+
+  const requiredFailures = checks.filter(
+    (c) => !OPTIONAL_CHECK_IDS.has(c.id) && c.status !== "ok"
+  ).length;
+  const showSetupBanner =
+    settingsLoaded &&
+    checks.length > 0 &&
+    requiredFailures > 0 &&
+    !appSettings.wizardCompleted &&
+    !appSettings.setupBannerDismissed;
 
   const paletteCommands: PaletteCommand[] = [
     { id: "go-dashboard", label: "Go to Dashboard", group: "Go to page", keywords: "doctor home", run: () => setActivePage("dashboard") },
@@ -1052,6 +1078,42 @@ export function App() {
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <main className="min-h-0 flex-1 overflow-auto p-6">
+            {showSetupBanner && (
+              <div
+                role="status"
+                className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--color-amber)]/40 bg-[var(--color-amber)]/10 px-4 py-3"
+              >
+                <span className="flex min-w-0 items-center gap-2 text-xs text-[var(--color-text)]">
+                  <Wand2
+                    className="h-4 w-4 shrink-0 text-[var(--color-amber)]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <strong>Finish setup</strong> — {requiredFailures}{" "}
+                    {requiredFailures === 1 ? "required check is" : "required checks are"}{" "}
+                    still failing. The Setup Wizard walks you through them.
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenWizard(0)}
+                    className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
+                  >
+                    Finish setup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDismissSetupBanner}
+                    aria-label="Dismiss finish setup banner"
+                    className="rounded p-1 text-[var(--color-muted)] hover:bg-white/10 hover:text-[var(--color-text)]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </span>
+              </div>
+            )}
+
             {activePage === "dashboard" && (
               <DoctorDashboard
                 checks={checks}
@@ -1243,6 +1305,7 @@ export function App() {
         isStartingRun={isStarting}
         activeRun={activeRun}
         onClose={() => setWizardOpen(false)}
+        onFinish={handleFinishWizard}
         onRunCommand={handleRunCommand}
         onOpenUrl={handleOpenUrl}
         onSelectXip={handleSelectXip}

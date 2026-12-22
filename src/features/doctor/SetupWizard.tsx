@@ -33,6 +33,8 @@ interface SetupWizardProps {
   isStartingRun: boolean;
   activeRun: RunRecord | null;
   onClose: () => void;
+  /** Called when the user clicks Done on the last step (wizard completed). */
+  onFinish?: () => void;
   onRunCommand: (request: StartRunRequest) => Promise<void>;
   onOpenUrl: (url: string) => Promise<void>;
   onSelectXip: () => Promise<void>;
@@ -139,6 +141,7 @@ export function SetupWizard({
   isStartingRun,
   activeRun,
   onClose,
+  onFinish,
   onRunCommand,
   onOpenUrl,
   onSelectXip,
@@ -773,6 +776,7 @@ export function SetupWizard({
             type="button"
             onClick={() => {
               if (step < STEPS.length - 1) setStep((s) => s + 1);
+              else if (onFinish) onFinish();
               else onClose();
             }}
             className="inline-flex items-center gap-1 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
