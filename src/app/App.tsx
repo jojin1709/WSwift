@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ShieldAlert, Loader2 } from "lucide-react";
 import { Titlebar } from "./Titlebar";
 import { Rail, type NavPage } from "./Rail";
@@ -14,6 +14,7 @@ import { useRun } from "@/hooks/useRun";
 import {
   addProject,
   attachUsbipdDevice,
+  cancelCloudBuild,
   convertToWslPath,
   createGithubRepo,
   createProject,
@@ -118,6 +119,9 @@ export function App() {
   const [cloudBuilding, setCloudBuilding] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
   const [cloudError, setCloudError] = useState<AppError | null>(null);
+  const [lastSuccessfulCloudRunId, setLastSuccessfulCloudRunId] = useState<number | null>(null);
+  const cloudCancelRequestedRef = useRef(false);
+  const cloudGithubRunIdRef = useRef<number | null>(null);
 
   const [usbipDevices, setUsbipDevices] = useState<UsbipDevice[]>([]);
   const [usbipLoading, setUsbipLoading] = useState(false);
@@ -540,6 +544,8 @@ export function App() {
 
   const handleStartCloudBuild = useCallback(async () => {
     if (!activeProjectId) return;
+    cloudCancelRequestedRef.current = false;
+    cloudGithubRunIdRef.current = null;
     setCloudBuilding(true);
     setCloudArtifact(null);
     setCloudError(null);
@@ -565,11 +571,44 @@ export function App() {
     }
     try {
       const branch = await injectWorkflowAndPush(activeProjectId);
+      if (cloudCancelRequestedRef.current) {
+        await finishRunHistory({
+          id: historyId,
+          status: "cancelled",
+          exitCode: null,
+          url: null,
+        }).catch(() => {});
+        setCloudStatusMsg("Cloud build cancelled before dispatch.");
+        pushToast({
+          kind: "info",
+          title: "Build cancelled",
+          message: "Cancelled before the workflow was dispatched to GitHub.",
+        });
+        return;
+      }
       setCloudStatusMsg(`Dispatching macos-latest workflow on ${branch}...`);
       const runId = await dispatchCloudBuild(activeProjectId, branch);
+      cloudGithubRunIdRef.current = runId;
 
       let delayMs = 5000;
       for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (cloudCancelRequestedRef.current) {
+          await finishRunHistory({
+            id: historyId,
+            status: "cancelled",
+            exitCode: null,
+            url: lastHtmlUrl,
+          }).catch(() => {});
+          setCloudStatusMsg(
+            "Cloud build cancelled. Stopped watching this run locally; check GitHub for its final state."
+          );
+          pushToast({
+            kind: "info",
+            title: "Build cancelled",
+            message: "Stopped watching this run. Check GitHub for its final state.",
+          });
+          return;
+        }
         const status = await pollCloudRun(activeProjectId, runId);
         if (status.htmlUrl) lastHtmlUrl = status.htmlUrl;
         setCloudRun(status);
@@ -590,6 +629,7 @@ export function App() {
             setCloudStatusMsg("Downloading artifact to <project>/build/...");
             const downloaded = await downloadCloudArtifact(activeProjectId, runId);
             setCloudArtifact(downloaded);
+            setLastSuccessfulCloudRunId(runId);
             await finishRunHistory({
               id: historyId,
               status: "success",
@@ -657,6 +697,61 @@ export function App() {
     }
   }, [activeProjectId, appendLogRun, handleOpenFolder, pushToast, projects, refreshRunHistory]);
 
+  const handleCancelCloudBuild = useCallback(async () => {
+    cloudCancelRequestedRef.current = true;
+    setCloudStatusMsg("Cancelling build...");
+    const ghRunId = cloudGithubRunIdRef.current;
+    if (ghRunId !== null && activeProjectId) {
+      try {
+        await cancelCloudBuild(activeProjectId, ghRunId);
+      } catch (err) {
+        pushToast({
+          kind: "error",
+          title: "Cancel request failed",
+          message: formatAppError(err, "Could not cancel the GitHub run."),
+        });
+      }
+    }
+    // The polling loop observes the flag, records history as 'cancelled',
+    // updates the status message, and stops via its finally block.
+  }, [activeProjectId, pushToast]);
+
+  const handleDownloadAgain = useCallback(async () => {
+    if (!activeProjectId) return;
+    const project = projects.find((p) => p.id === activeProjectId);
+    const runId =
+      lastSuccessfulCloudRunId ??
+      (project?.lastCloudStatus === "success" ? project.lastCloudRunId : null);
+    if (runId === null || runId === undefined) return;
+    try {
+      const downloaded = await downloadCloudArtifact(activeProjectId, runId);
+      setCloudArtifact(downloaded);
+      pushToast({
+        kind: "success",
+        title: "Build succeeded",
+        message: `Unsigned IPA re-downloaded to ${downloaded.outputDir}.`,
+        actionLabel: "Open folder",
+        onAction: () => void handleOpenFolder(activeProjectId),
+      });
+    } catch (err) {
+      setCloudError(
+        isAppError(err)
+          ? err
+          : {
+              code: "UNKNOWN",
+              message: "Could not download the artifact again.",
+              raw: err instanceof Error ? err.message : String(err),
+              steps: [],
+            }
+      );
+      pushToast({
+        kind: "error",
+        title: "Download failed",
+        message: formatAppError(err, "Could not download the artifact again."),
+      });
+    }
+  }, [activeProjectId, handleOpenFolder, lastSuccessfulCloudRunId, projects, pushToast]);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
@@ -692,6 +787,12 @@ export function App() {
     activeProjectId === null
       ? null
       : projects.find((p) => p.id === activeProjectId) ?? null;
+
+  const lastSuccessRunId =
+    lastSuccessfulCloudRunId ??
+    (activeProject?.lastCloudStatus === "success" && activeProject.lastCloudRunId
+      ? activeProject.lastCloudRunId
+      : null);
 
   const combinedError = doctorError ?? runError?.message ?? null;
 
@@ -789,6 +890,9 @@ export function App() {
                 isBuilding={cloudBuilding}
                 statusMessage={cloudStatusMsg}
                 buildError={cloudError}
+                lastSuccessRunId={lastSuccessRunId}
+                onDownloadAgain={handleDownloadAgain}
+                onCancelBuild={() => void handleCancelCloudBuild()}
                 onSaveToken={handleSaveGithubToken}
                 onDeleteToken={handleDeleteGithubToken}
                 onLinkRepo={handleLinkRepo}

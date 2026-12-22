@@ -11,6 +11,8 @@ import {
   GitBranch,
   Play,
   Info,
+  Download,
+  Square,
 } from "lucide-react";
 import {
   isAppError,
@@ -40,6 +42,9 @@ interface CloudPageProps {
   isBuilding: boolean;
   statusMessage: string | null;
   buildError: AppError | null;
+  lastSuccessRunId: number | null;
+  onDownloadAgain: () => Promise<void>;
+  onCancelBuild: () => void;
   onSaveToken: (token: string) => Promise<void>;
   onDeleteToken: () => Promise<void>;
   onLinkRepo: (slug: string) => Promise<void>;
@@ -57,6 +62,9 @@ export function CloudPage({
   isBuilding,
   statusMessage,
   buildError,
+  lastSuccessRunId,
+  onDownloadAgain,
+  onCancelBuild,
   onSaveToken,
   onDeleteToken,
   onLinkRepo,
@@ -69,7 +77,17 @@ export function CloudPage({
   const [repoInput, setRepoInput] = useState(project?.githubRepo ?? "");
   const [newRepoName, setNewRepoName] = useState(project?.name ?? "");
   const [busy, setBusy] = useState(false);
+  const [downloadingAgain, setDownloadingAgain] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+
+  const handleDownloadAgain = async () => {
+    setDownloadingAgain(true);
+    try {
+      await onDownloadAgain();
+    } finally {
+      setDownloadingAgain(false);
+    }
+  };
 
   const handleSaveToken = async () => {
     setError(null);
@@ -123,19 +141,31 @@ export function CloudPage({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={!auth.authenticated || !project?.githubRepo || isBuilding}
-            onClick={() => void onStartCloudBuild()}
-            className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-4 py-2 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
-          >
-            {isBuilding ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-2">
+            {isBuilding && (
+              <button
+                type="button"
+                onClick={onCancelBuild}
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-error)]/50 bg-[var(--color-error)]/10 px-3 py-2 text-xs font-semibold text-[var(--color-error)] hover:bg-[var(--color-error)]/20"
+              >
+                <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Cancel build</span>
+              </button>
             )}
-            <span>{isBuilding ? "Building..." : "Build on Cloud Mac"}</span>
-          </button>
+            <button
+              type="button"
+              disabled={!auth.authenticated || !project?.githubRepo || isBuilding}
+              onClick={() => void onStartCloudBuild()}
+              className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-4 py-2 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+            >
+              {isBuilding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{isBuilding ? "Building..." : "Build on Cloud Mac"}</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-info)]/30 bg-[var(--color-info)]/10 p-3 text-xs text-[var(--color-text)]">
@@ -276,7 +306,7 @@ export function CloudPage({
       </section>
 
       {/* Live Run Steps & Artifact */}
-      {(cloudRun || artifact) && (
+      {(cloudRun || artifact || lastSuccessRunId !== null) && (
         <section className="glass-card flex flex-col gap-3 p-5">
           {cloudRun && (
             <>
@@ -326,19 +356,66 @@ export function CloudPage({
           )}
 
           {artifact && project && (
-            <div className="flex items-center justify-between rounded-[var(--radius-button)] border border-[var(--color-ok)]/30 bg-[var(--color-ok)]/10 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-button)] border border-[var(--color-ok)]/30 bg-[var(--color-ok)]/10 px-3 py-2 text-xs">
               <span className="text-[var(--color-ok)]">
                 Downloaded <strong>{artifact.artifactName}</strong> to{" "}
                 <code className="font-mono">{artifact.outputDir}</code>
               </span>
-              <button
-                type="button"
-                onClick={() => onOpenFolder(project.id)}
-                className="inline-flex items-center gap-1 rounded border border-[var(--color-ok)]/40 px-2.5 py-1 text-[11px] font-medium text-[var(--color-ok)] hover:bg-[var(--color-ok)]/10"
-              >
-                <FolderOpen className="h-3 w-3" aria-hidden="true" />
-                <span>Open folder</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={downloadingAgain || isBuilding}
+                  onClick={() => void handleDownloadAgain()}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--color-ok)]/40 px-2.5 py-1 text-[11px] font-medium text-[var(--color-ok)] hover:bg-[var(--color-ok)]/10 disabled:opacity-50"
+                >
+                  {downloadingAgain ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{downloadingAgain ? "Downloading..." : "Download again"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenFolder(project.id)}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--color-ok)]/40 px-2.5 py-1 text-[11px] font-medium text-[var(--color-ok)] hover:bg-[var(--color-ok)]/10"
+                >
+                  <FolderOpen className="h-3 w-3" aria-hidden="true" />
+                  <span>Open IPA folder</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!artifact && lastSuccessRunId !== null && project && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-button)] border border-[var(--color-ok)]/30 bg-[var(--color-ok)]/10 px-3 py-2 text-xs">
+              <span className="text-[var(--color-ok)]">
+                Last successful build: <strong>Run #{lastSuccessRunId}</strong> (unsigned IPA in{" "}
+                <code className="font-mono">build/</code>)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={downloadingAgain || isBuilding}
+                  onClick={() => void handleDownloadAgain()}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--color-ok)]/40 px-2.5 py-1 text-[11px] font-medium text-[var(--color-ok)] hover:bg-[var(--color-ok)]/10 disabled:opacity-50"
+                >
+                  {downloadingAgain ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{downloadingAgain ? "Downloading..." : "Download again"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenFolder(project.id)}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--color-ok)]/40 px-2.5 py-1 text-[11px] font-medium text-[var(--color-ok)] hover:bg-[var(--color-ok)]/10"
+                >
+                  <FolderOpen className="h-3 w-3" aria-hidden="true" />
+                  <span>Open IPA folder</span>
+                </button>
+              </div>
             </div>
           )}
         </section>

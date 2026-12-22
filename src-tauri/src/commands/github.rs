@@ -851,6 +851,47 @@ async fn fetch_latest_run(
     })
 }
 
+/// Asks GitHub Actions to cancel a workflow run
+/// (`POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel`).
+/// The frontend also stops polling locally once this succeeds.
+#[tauri::command]
+pub async fn cancel_cloud_build(
+    db: State<'_, Database>,
+    project_id: String,
+    run_id: i64,
+) -> Result<(), AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+
+    let resp = client
+        .post(format!(
+            "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/runs/{run_id}/cancel"
+        ))
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach GitHub to cancel the run.")
+                .with_raw(err.to_string())
+        })?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(map_github_status_error(status, &body));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn poll_cloud_run(
     db: State<'_, Database>,

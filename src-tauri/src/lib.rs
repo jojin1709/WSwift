@@ -94,6 +94,7 @@ pub fn run() {
             commands::github::create_github_repo,
             commands::github::inject_workflow_and_push,
             commands::github::dispatch_cloud_build,
+            commands::github::cancel_cloud_build,
             commands::github::poll_cloud_run,
             commands::github::download_cloud_artifact,
         ])

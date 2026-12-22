@@ -392,6 +392,10 @@ export async function dispatchCloudBuild(
   return invoke<number>("dispatch_cloud_build", { projectId, branch });
 }
 
+export async function cancelCloudBuild(projectId: string, runId: number): Promise<void> {
+  return invoke<void>("cancel_cloud_build", { projectId, runId });
+}
+
 export async function pollCloudRun(
   projectId: string,
   runId: number
