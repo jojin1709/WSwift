@@ -25,9 +25,9 @@ const BATCH_MAX_LINES: usize = 50;
 const BATCH_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Executables explicitly permitted to be spawned from the frontend.
-/// `ping` is included for Phase 1 streaming diagnostics; `vswhere` and `usbipd` for Phase 2 checks/helpers.
+/// `ping` is included for Phase 1 streaming diagnostics; `vswhere`, `usbipd`, and `winget` for Phase 2 checks/helpers.
 const ALLOWED_EXECUTABLES: &[&str] = &[
-    "swift", "wsl", "xtool", "git", "code", "ping", "vswhere", "usbipd",
+    "swift", "wsl", "xtool", "git", "code", "ping", "vswhere", "usbipd", "winget",
 ];
 
 /// Event names emitted to the frontend.
@@ -73,7 +73,7 @@ impl ProcessRunner {
                 format!("Executable path '{trimmed}' is not allowed."),
             )
             .with_steps(vec![
-                "Use a bare allowlisted command name (swift, wsl, xtool, git, code, ping, vswhere, usbipd).".into(),
+                "Use a bare allowlisted command name (swift, wsl, xtool, git, code, ping, vswhere, usbipd, winget).".into(),
             ]));
         }
 
@@ -86,7 +86,7 @@ impl ProcessRunner {
                 format!("Command '{trimmed}' is not on the WSwift allowlist."),
             )
             .with_steps(vec![
-                "Only swift, wsl, xtool, git, code, ping, vswhere, and usbipd can be run directly."
+                "Only swift, wsl, xtool, git, code, ping, vswhere, usbipd, and winget can be run directly."
                     .into(),
             ]));
         }
@@ -337,6 +337,7 @@ mod tests {
             "vswhere"
         );
         assert_eq!(ProcessRunner::validate_program("usbipd").unwrap(), "usbipd");
+        assert_eq!(ProcessRunner::validate_program("winget").unwrap(), "winget");
     }
 
     #[test]

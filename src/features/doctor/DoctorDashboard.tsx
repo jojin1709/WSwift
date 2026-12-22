@@ -18,6 +18,7 @@ import type {
 
 interface DoctorDashboardProps {
   checks: DoctorCheckResult[];
+  targetDistro: string | null;
   loadingIds: Set<string>;
   isCheckingAll: boolean;
   isStartingRun: boolean;
@@ -38,6 +39,8 @@ interface AdminPrompt {
   command: StartRunRequest;
 }
 
+const OPTIONAL_CHECK_IDS = new Set(["swift_windows"]);
+
 function statusDotClass(status: DoctorStatus): string {
   switch (status) {
     case "ok":
@@ -51,7 +54,10 @@ function statusDotClass(status: DoctorStatus): string {
   }
 }
 
-function statusLabel(status: DoctorStatus): string {
+function statusLabel(status: DoctorStatus, isOptional: boolean): string {
+  if (isOptional && status !== "ok") {
+    return "Optional";
+  }
   switch (status) {
     case "ok":
       return "Ready";
@@ -69,9 +75,9 @@ function fixButtonLabel(action: DoctorFixAction): string {
     case "openInstallGuide":
       return action.label;
     case "runWslInstall":
-      return "Install WSL";
+      return "Install Ubuntu";
     case "runWslSwiftInstall":
-      return "Setup Swift";
+      return "Install Swift 6.4";
     case "runUsbmuxdInstall":
       return "Install usbmuxd";
     case "runXtoolInstall":
@@ -89,6 +95,7 @@ function fixButtonLabel(action: DoctorFixAction): string {
 
 export function DoctorDashboard({
   checks,
+  targetDistro,
   loadingIds,
   isCheckingAll,
   isStartingRun,
@@ -104,13 +111,27 @@ export function DoctorDashboard({
 }: DoctorDashboardProps) {
   const [adminPrompt, setAdminPrompt] = useState<AdminPrompt | null>(null);
 
-  const readyCount = checks.filter((c) => c.status === "ok").length;
-  const totalCount = checks.length;
+  const requiredChecks = checks.filter((c) => !OPTIONAL_CHECK_IDS.has(c.id));
+  const readyCount = requiredChecks.filter((c) => c.status === "ok").length;
+  const totalCount = requiredChecks.length;
   const progressPct = totalCount === 0 ? 0 : Math.round((readyCount / totalCount) * 100);
 
   const handleFixAction = (action: DoctorFixAction) => {
     switch (action.type) {
       case "openInstallGuide":
+        if (action.url.includes("usbipd-win")) {
+          setAdminPrompt({
+            title: "Install usbipd-win via winget",
+            reason:
+              "Windows asks for administrator permission (UAC) because usbipd-win installs a kernel driver to share USB devices like your iPhone with WSL2.",
+            command: {
+              program: "winget",
+              args: ["install", "--exact", "dorssel.usbipd-win"],
+              label: "winget install usbipd-win",
+            },
+          });
+          return;
+        }
         void onOpenUrl(action.url);
         return;
       case "openXcodeDownload":
@@ -118,30 +139,55 @@ export function DoctorDashboard({
         return;
       case "runWslInstall":
         setAdminPrompt({
-          title: "Install or update WSL2",
+          title: "Install Ubuntu 24.04 for WSL2",
           reason:
-            "Windows asks for administrator permission (UAC) because installing WSL2 enables Linux virtualization components.",
+            "Windows asks for administrator permission (UAC) because installing WSL2 / Ubuntu enables Linux virtualization components.",
           command: {
             program: "wsl",
-            args: ["--install"],
-            label: "wsl --install",
+            args: ["--install", "-d", "Ubuntu-24.04"],
+            label: "wsl --install Ubuntu-24.04",
           },
         });
         return;
       case "runWslSwiftInstall":
+        if (!targetDistro) {
+          onOpenWizard(0);
+          return;
+        }
         onOpenWizard(1);
         return;
       case "runUsbmuxdInstall":
+        if (!targetDistro) {
+          onOpenWizard(0);
+          return;
+        }
         void onRunCommand({
           program: "wsl",
-          args: ["-e", "bash", "-lc", "sudo apt-get update && sudo apt-get install -y usbmuxd"],
-          label: "install usbmuxd",
+          args: [
+            "-d",
+            targetDistro,
+            "-u",
+            "root",
+            "-e",
+            "bash",
+            "-lc",
+            "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils",
+          ],
+          label: `install usbmuxd (${targetDistro})`,
         });
         return;
       case "runXtoolInstall":
+        if (!targetDistro) {
+          onOpenWizard(0);
+          return;
+        }
         onOpenWizard(3);
         return;
       case "selectXcodeXip":
+        if (!targetDistro) {
+          onOpenWizard(0);
+          return;
+        }
         void onSelectXip();
         return;
       case "bindUsbip":
@@ -172,7 +218,8 @@ export function DoctorDashboard({
               Environment Doctor
             </h1>
             <p className="mt-0.5 text-xs text-[var(--color-muted)]">
-              Checks local Windows, WSL2, iPhone passthrough, and Cloud Mac prerequisites in parallel.
+              Checks local Windows, WSL2
+              {targetDistro ? ` (${targetDistro})` : ""}, iPhone passthrough, and Cloud Mac prerequisites in parallel.
             </p>
           </div>
 
@@ -218,6 +265,11 @@ export function DoctorDashboard({
               {totalCount === 0
                 ? "Running initial checks..."
                 : `${readyCount}/${totalCount} ready`}
+              {totalCount > 0 && (
+                <span className="ml-2 font-normal text-[var(--color-muted)]">
+                  (required checks; Swift Windows is optional)
+                </span>
+              )}
             </span>
             <span className="font-mono text-[11px] text-[var(--color-muted)]">
               {progressPct}%
@@ -255,6 +307,7 @@ export function DoctorDashboard({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {checks.map((check) => {
           const isLoading = loadingIds.has(check.id);
+          const isOptional = OPTIONAL_CHECK_IDS.has(check.id);
           return (
             <article
               key={check.id}
@@ -271,7 +324,7 @@ export function DoctorDashboard({
                     ) : (
                       <span
                         className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(check.status)}`}
-                        title={statusLabel(check.status)}
+                        title={statusLabel(check.status, isOptional)}
                       />
                     )}
                     <h2 className="truncate text-xs font-semibold text-[var(--color-text)]">
@@ -301,7 +354,7 @@ export function DoctorDashboard({
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-[var(--color-muted)]">
-                  {statusLabel(check.status)}
+                  {statusLabel(check.status, isOptional)}
                 </span>
 
                 {check.fixAction && (
@@ -311,8 +364,10 @@ export function DoctorDashboard({
                     onClick={() => check.fixAction && handleFixAction(check.fixAction)}
                     className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)] disabled:opacity-50"
                   >
-                    {check.fixAction.type === "openInstallGuide" ||
-                    check.fixAction.type === "openXcodeDownload" ? (
+                    {check.fixAction.type === "openInstallGuide" &&
+                    !check.fixAction.url.includes("usbipd-win") ? (
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    ) : check.fixAction.type === "openXcodeDownload" ? (
                       <ExternalLink className="h-3 w-3" aria-hidden="true" />
                     ) : (
                       <Terminal className="h-3 w-3" aria-hidden="true" />

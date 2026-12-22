@@ -9,6 +9,7 @@ import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
   convertToWslPath,
+  getTargetWslDistro,
   isAppError,
   openExternalUrl,
   pickXcodeXip,
@@ -24,6 +25,7 @@ export function App() {
   const [logsOpen, setLogsOpen] = useState(false);
 
   const [checks, setChecks] = useState<DoctorCheckResult[]>([]);
+  const [targetDistro, setTargetDistro] = useState<string | null>(null);
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [isCheckingAll, setIsCheckingAll] = useState(false);
   const [doctorError, setDoctorError] = useState<string | null>(null);
@@ -47,6 +49,15 @@ export function App() {
     getRunText,
   } = useRun();
 
+  const refreshTargetDistro = useCallback(async () => {
+    try {
+      const distro = await getTargetWslDistro();
+      setTargetDistro(distro);
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }, []);
+
   const handleRecheckAll = useCallback(async () => {
     setIsCheckingAll(true);
     setDoctorError(null);
@@ -54,6 +65,7 @@ export function App() {
     try {
       const results = await runAllChecks();
       setChecks(results);
+      await refreshTargetDistro();
     } catch (err) {
       setDoctorError(
         isAppError(err) ? err.message : "Could not run environment checks."
@@ -62,33 +74,42 @@ export function App() {
       setIsCheckingAll(false);
       setLoadingIds(new Set());
     }
-  }, [checks]);
+  }, [checks, refreshTargetDistro]);
 
-  const handleRecheckOne = useCallback(async (id: string) => {
-    setDoctorError(null);
-    setLoadingIds((prev) => new Set(prev).add(id));
-    try {
-      const result = await runSingleCheck(id);
-      setChecks((prev) => prev.map((c) => (c.id === id ? result : c)));
-    } catch (err) {
-      setDoctorError(
-        isAppError(err) ? err.message : `Could not re-check ${id}.`
-      );
-    } finally {
-      setLoadingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    }
-  }, []);
+  const handleRecheckOne = useCallback(
+    async (id: string) => {
+      setDoctorError(null);
+      setLoadingIds((prev) => new Set(prev).add(id));
+      try {
+        const result = await runSingleCheck(id);
+        setChecks((prev) => prev.map((c) => (c.id === id ? result : c)));
+        if (id === "wsl_distros") {
+          await refreshTargetDistro();
+        }
+      } catch (err) {
+        setDoctorError(
+          isAppError(err) ? err.message : `Could not re-check ${id}.`
+        );
+      } finally {
+        setLoadingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    },
+    [refreshTargetDistro]
+  );
 
   useEffect(() => {
     let active = true;
     setIsCheckingAll(true);
     runAllChecks()
-      .then((results) => {
-        if (active) setChecks(results);
+      .then(async (results) => {
+        if (!active) return;
+        setChecks(results);
+        const distro = await getTargetWslDistro();
+        if (active) setTargetDistro(distro);
       })
       .catch(() => {
         // Ignore outside Tauri runtime (e.g. plain Vite browser preview)
@@ -120,6 +141,12 @@ export function App() {
   }, []);
 
   const handleSelectXip = useCallback(async () => {
+    if (!targetDistro) {
+      setWizardStep(0);
+      setWizardOpen(true);
+      return;
+    }
+
     setDoctorError(null);
     try {
       const selected = await pickXcodeXip();
@@ -129,15 +156,15 @@ export function App() {
       setLogsOpen(true);
       await startRun({
         program: "wsl",
-        args: ["-e", "xtool", "sdk", "install", wslPath],
-        label: "xtool sdk install",
+        args: ["-d", targetDistro, "-e", "xtool", "sdk", "install", wslPath],
+        label: `xtool sdk install (${targetDistro})`,
       });
     } catch (err) {
       setDoctorError(
         isAppError(err) ? err.message : "Could not start Xcode.xip SDK install."
       );
     }
-  }, [startRun]);
+  }, [startRun, targetDistro]);
 
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
@@ -183,6 +210,7 @@ export function App() {
           <main className="min-h-0 flex-1 overflow-auto p-6">
             <DoctorDashboard
               checks={checks}
+              targetDistro={targetDistro}
               loadingIds={loadingIds}
               isCheckingAll={isCheckingAll}
               isStartingRun={isStarting}
@@ -226,6 +254,7 @@ export function App() {
         key={wizardStep}
         open={wizardOpen}
         initialStep={wizardStep}
+        targetDistro={targetDistro}
         isStartingRun={isStarting}
         onClose={() => setWizardOpen(false)}
         onRunCommand={handleRunCommand}

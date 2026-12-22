@@ -114,6 +114,10 @@ export async function convertToWslPath(path: string): Promise<string> {
   return invoke<string>("convert_to_wsl_path", { path });
 }
 
+export async function getTargetWslDistro(): Promise<string | null> {
+  return invoke<string | null>("get_target_wsl_distro");
+}
+
 export async function pickXcodeXip(): Promise<string | null> {
   const selected = await open({
     multiple: false,

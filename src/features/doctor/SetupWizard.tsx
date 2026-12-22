@@ -14,6 +14,7 @@ import type { StartRunRequest } from "@/lib/tauri";
 interface SetupWizardProps {
   open: boolean;
   initialStep: number;
+  targetDistro: string | null;
   isStartingRun: boolean;
   onClose: () => void;
   onRunCommand: (request: StartRunRequest) => Promise<void>;
@@ -23,14 +24,29 @@ interface SetupWizardProps {
 
 const STEPS = [
   { id: "wsl", title: "WSL2 & Ubuntu" },
-  { id: "swift", title: "Swift & usbmuxd" },
+  { id: "swift", title: "Swift 6.4 & usbmuxd" },
   { id: "usbipd", title: "USBIPD iPhone" },
   { id: "xtool", title: "xtool & Xcode.xip" },
 ] as const;
 
+const SWIFTLY_INSTALL_SCRIPT = [
+  "set -e",
+  "apt-get update && apt-get install -y curl tar gzip binutils git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata unzip zlib1g-dev",
+  "TMP_DIR=$(mktemp -d)",
+  "cd \"$TMP_DIR\"",
+  "curl -fsSL \"https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz\" -o swiftly.tar.gz",
+  "tar -zxf swiftly.tar.gz",
+  "./swiftly init --quiet-shell-followup -y",
+  "export PATH=\"${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/bin:$PATH\"",
+  "swiftly install --use 6.4",
+  "swift --version",
+  "rm -rf \"$TMP_DIR\"",
+].join(" && ");
+
 export function SetupWizard({
   open,
   initialStep,
+  targetDistro,
   isStartingRun,
   onClose,
   onRunCommand,
@@ -40,6 +56,8 @@ export function SetupWizard({
   const [step, setStep] = useState(initialStep);
 
   if (!open) return null;
+
+  const distroLabel = targetDistro ?? "Ubuntu-24.04";
 
   return (
     <div
@@ -57,6 +75,7 @@ export function SetupWizard({
             </h2>
             <p className="mt-0.5 text-xs text-[var(--color-muted)]">
               Step {step + 1} of {STEPS.length} — {STEPS[step].title}
+              {targetDistro ? ` · Target: ${targetDistro}` : ""}
             </p>
           </div>
           <button
@@ -92,12 +111,12 @@ export function SetupWizard({
           {step === 0 && (
             <>
               <p className="text-[var(--color-text)]">
-                iOS builds on Windows run inside WSL2 (Ubuntu). Let&apos;s make sure WSL2 and Ubuntu are installed.
+                iOS builds on Windows run inside WSL2 using <strong>Ubuntu-24.04</strong> (Docker Desktop&apos;s internal distros are ignored automatically).
               </p>
               <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 p-3 text-[var(--color-text)]">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warn)]" aria-hidden="true" />
                 <span>
-                  Installing WSL2 asks for administrator permission (UAC) because Windows enables Linux virtualization features. A reboot may be required afterward.
+                  Installing WSL2 / Ubuntu-24.04 asks for administrator permission (UAC) because Windows enables Linux virtualization components. A reboot may be required afterward.
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -107,14 +126,14 @@ export function SetupWizard({
                   onClick={() =>
                     void onRunCommand({
                       program: "wsl",
-                      args: ["--install", "-d", "Ubuntu"],
-                      label: "wsl --install Ubuntu",
+                      args: ["--install", "-d", "Ubuntu-24.04"],
+                      label: "wsl --install Ubuntu-24.04",
                     })
                   }
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
                 >
                   <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Install WSL2 &amp; Ubuntu</span>
+                  <span>Install Ubuntu-24.04</span>
                 </button>
                 <button
                   type="button"
@@ -128,7 +147,7 @@ export function SetupWizard({
                   }
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60"
                 >
-                  <span>Check installed distros</span>
+                  <span>List WSL distros</span>
                 </button>
               </div>
             </>
@@ -137,31 +156,58 @@ export function SetupWizard({
           {step === 1 && (
             <>
               <p className="text-[var(--color-text)]">
-                Inside Ubuntu, WSwift needs the Swift toolchain and <code className="font-mono">usbmuxd</code> (which talks to your iPhone over USB).
+                Inside <code className="font-mono">{distroLabel}</code>, WSwift installs <strong>Swift 6.4</strong> via the official <code className="font-mono">swiftly</code> installer from <code className="font-mono">swift.org</code>, plus <code className="font-mono">usbmuxd</code> for iPhone communication.
               </p>
-              <p>
-                SwiftUI does not run natively on Windows, so iOS compilation happens inside WSL2.
-              </p>
+              <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-info)]/30 bg-[var(--color-info)]/10 p-3 text-[var(--color-text)]">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-info)]" aria-hidden="true" />
+                <span>
+                  These commands run inside WSL as <code className="font-mono">root</code> (<code className="font-mono">wsl -d {distroLabel} -u root</code>) so no interactive sudo password prompt blocks the log drawer.
+                </span>
+              </div>
+              {!targetDistro && (
+                <p className="text-[var(--color-warn)]">
+                  Needs Ubuntu first — go back to Step 1 to install Ubuntu-24.04.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={isStartingRun}
+                  disabled={isStartingRun || !targetDistro}
+                  onClick={() =>
+                    void onRunCommand({
+                      program: "wsl",
+                      args: ["-d", targetDistro ?? "", "-u", "root", "-e", "bash", "-lc", SWIFTLY_INSTALL_SCRIPT],
+                      label: `install Swift 6.4 (${targetDistro})`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+                >
+                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Install Swift 6.4 (swiftly)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isStartingRun || !targetDistro}
                   onClick={() =>
                     void onRunCommand({
                       program: "wsl",
                       args: [
+                        "-d",
+                        targetDistro ?? "",
+                        "-u",
+                        "root",
                         "-e",
                         "bash",
                         "-lc",
-                        "sudo apt-get update && sudo apt-get install -y usbmuxd libimobiledevice-utils curl unzip",
+                        "apt-get update && apt-get install -y usbmuxd libimobiledevice-utils curl unzip",
                       ],
-                      label: "install usbmuxd & deps",
+                      label: `install usbmuxd (${targetDistro})`,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 >
                   <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Install usbmuxd &amp; dependencies</span>
+                  <span>Install usbmuxd &amp; deps</span>
                 </button>
                 <button
                   type="button"
@@ -169,7 +215,7 @@ export function SetupWizard({
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Swift Linux install guide</span>
+                  <span>swift.org Linux guide</span>
                 </button>
               </div>
             </>
@@ -178,15 +224,30 @@ export function SetupWizard({
           {step === 2 && (
             <>
               <p className="text-[var(--color-text)]">
-                Plug in your iPhone via USB and share it with WSL2 using <code className="font-mono">usbipd-win</code>.
+                Install <code className="font-mono">usbipd-win</code> via <code className="font-mono">winget</code>, plug in your iPhone via USB, and share it with WSL2.
               </p>
               <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 p-3 text-[var(--color-text)]">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warn)]" aria-hidden="true" />
                 <span>
-                  Running <code className="font-mono">usbipd bind --busid &lt;ID&gt;</code> requires an Administrator terminal the first time you share a new USB device.
+                  Both installing <code className="font-mono">usbipd-win</code> and running <code className="font-mono">usbipd bind --busid &lt;ID&gt;</code> require administrator permission (UAC) because they install/configure a USB passthrough driver.
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={isStartingRun}
+                  onClick={() =>
+                    void onRunCommand({
+                      program: "winget",
+                      args: ["install", "--exact", "dorssel.usbipd-win"],
+                      label: "winget install usbipd-win",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                >
+                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Install usbipd-win (winget)</span>
+                </button>
                 <button
                   type="button"
                   disabled={isStartingRun}
@@ -197,20 +258,9 @@ export function SetupWizard({
                       label: "usbipd list",
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-60"
                 >
-                  <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>List USB devices</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onOpenUrl("https://github.com/dorssel/usbipd-win/releases")
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Download usbipd-win</span>
                 </button>
               </div>
             </>
@@ -219,7 +269,7 @@ export function SetupWizard({
           {step === 3 && (
             <>
               <p className="text-[var(--color-text)]">
-                Install <code className="font-mono">xtool</code> inside WSL2, then download <code className="font-mono">Xcode.xip</code> manually from Apple (free Apple ID works) and select it below.
+                Install <code className="font-mono">xtool</code> inside <code className="font-mono">{distroLabel}</code>, then download <code className="font-mono">Xcode.xip</code> manually from Apple (free Apple ID works) and select it below.
               </p>
               <div className="flex items-start gap-2 rounded-[var(--radius-button)] border border-[var(--color-info)]/30 bg-[var(--color-info)]/10 p-3 text-[var(--color-text)]">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-info)]" aria-hidden="true" />
@@ -227,6 +277,11 @@ export function SetupWizard({
                   Free Apple ID builds expire after <strong>7 days</strong>. Consider using a secondary Apple ID for development. WSwift never stores or logs your password or 2FA codes.
                 </span>
               </div>
+              {!targetDistro && (
+                <p className="text-[var(--color-warn)]">
+                  Needs Ubuntu first — go back to Step 1 to install Ubuntu-24.04.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -246,9 +301,9 @@ export function SetupWizard({
                 </button>
                 <button
                   type="button"
-                  disabled={isStartingRun}
+                  disabled={isStartingRun || !targetDistro}
                   onClick={() => void onSelectXip()}
-                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-2 font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Select Xcode.xip &amp; install SDK</span>

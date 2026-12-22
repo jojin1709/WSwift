@@ -4,10 +4,13 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+use tauri::State;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use crate::commands::wsl::decode_wsl_output;
+use crate::commands::wsl::{
+    decode_wsl_output, parse_wsl_distro_list, pick_usable_distro, WslState,
+};
 use crate::models::{AppError, DoctorCheckResult, DoctorFixAction, DoctorStatus};
 
 #[cfg(windows)]
@@ -70,6 +73,20 @@ fn first_nonempty_line(text: &str) -> String {
         .to_string()
 }
 
+fn needs_ubuntu_card(
+    id: &str,
+    title: &str,
+    fix_action: Option<DoctorFixAction>,
+) -> DoctorCheckResult {
+    DoctorCheckResult {
+        id: id.into(),
+        title: title.into(),
+        status: DoctorStatus::Missing,
+        detail: "Needs Ubuntu".into(),
+        fix_action,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pure parsers (unit-tested with real sample output)
 // ---------------------------------------------------------------------------
@@ -94,8 +111,8 @@ pub fn parse_swift_windows(success: bool, stdout: &str, stderr: &str) -> DoctorC
     DoctorCheckResult {
         id: "swift_windows".into(),
         title: "Swift (Windows)".into(),
-        status: DoctorStatus::Missing,
-        detail: "Swift toolchain isn't installed on Windows yet.".into(),
+        status: DoctorStatus::Warn,
+        detail: "Only needed for Run on Windows".into(),
         fix_action: Some(DoctorFixAction::OpenInstallGuide {
             url: "https://www.swift.org/install/windows/".into(),
             label: "Install guide".into(),
@@ -169,62 +186,63 @@ pub fn parse_wsl_status(success: bool, decoded: &str) -> DoctorCheckResult {
     }
 }
 
-pub fn parse_wsl_distros(success: bool, decoded: &str) -> DoctorCheckResult {
+pub fn parse_wsl_distros(success: bool, decoded: &str) -> (DoctorCheckResult, Option<String>) {
     if !success || decoded.trim().is_empty() {
-        return DoctorCheckResult {
+        return (
+            DoctorCheckResult {
+                id: "wsl_distros".into(),
+                title: "WSL Distro (Ubuntu)".into(),
+                status: DoctorStatus::Missing,
+                detail: "Install Ubuntu".into(),
+                fix_action: Some(DoctorFixAction::RunWslInstall),
+            },
+            None,
+        );
+    }
+
+    let parsed = parse_wsl_distro_list(decoded);
+    let chosen = pick_usable_distro(&parsed);
+
+    if let Some(ref target) = chosen {
+        let version = parsed
+            .iter()
+            .find(|d| &d.name == target)
+            .map(|d| d.version)
+            .unwrap_or(2);
+        return (
+            DoctorCheckResult {
+                id: "wsl_distros".into(),
+                title: "WSL Distro (Ubuntu)".into(),
+                status: if version == 2 {
+                    DoctorStatus::Ok
+                } else {
+                    DoctorStatus::Warn
+                },
+                detail: if version == 2 {
+                    format!("Target: {target} (v{version})")
+                } else {
+                    format!("Target: {target} (v{version}) — WSL2 recommended")
+                },
+                fix_action: if version == 2 {
+                    None
+                } else {
+                    Some(DoctorFixAction::RunWslInstall)
+                },
+            },
+            Some(target.clone()),
+        );
+    }
+
+    (
+        DoctorCheckResult {
             id: "wsl_distros".into(),
             title: "WSL Distro (Ubuntu)".into(),
             status: DoctorStatus::Missing,
-            detail: "No WSL Linux distros found yet.".into(),
+            detail: "Install Ubuntu".into(),
             fix_action: Some(DoctorFixAction::RunWslInstall),
-        };
-    }
-
-    let mut has_ubuntu_v2 = false;
-    let mut distros: Vec<String> = Vec::new();
-
-    for line in decoded.lines().skip(1) {
-        let cleaned = line.trim().trim_start_matches('*').trim();
-        if cleaned.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = cleaned.split_whitespace().collect();
-        if let Some(name) = parts.first() {
-            let version = parts.last().copied().unwrap_or("?");
-            distros.push(format!("{name} (v{version})"));
-            if name.to_ascii_lowercase().contains("ubuntu") && version == "2" {
-                has_ubuntu_v2 = true;
-            }
-        }
-    }
-
-    if has_ubuntu_v2 {
-        return DoctorCheckResult {
-            id: "wsl_distros".into(),
-            title: "WSL Distro (Ubuntu)".into(),
-            status: DoctorStatus::Ok,
-            detail: distros.join(", "),
-            fix_action: None,
-        };
-    }
-
-    if !distros.is_empty() {
-        return DoctorCheckResult {
-            id: "wsl_distros".into(),
-            title: "WSL Distro (Ubuntu)".into(),
-            status: DoctorStatus::Warn,
-            detail: format!("Found: {}. Ubuntu WSL2 recommended.", distros.join(", ")),
-            fix_action: Some(DoctorFixAction::RunWslInstall),
-        };
-    }
-
-    DoctorCheckResult {
-        id: "wsl_distros".into(),
-        title: "WSL Distro (Ubuntu)".into(),
-        status: DoctorStatus::Missing,
-        detail: "No WSL Linux distros installed.".into(),
-        fix_action: Some(DoctorFixAction::RunWslInstall),
-    }
+        },
+        None,
+    )
 }
 
 pub fn parse_swift_wsl(success: bool, stdout: &str, stderr: &str) -> DoctorCheckResult {
@@ -388,15 +406,15 @@ async fn check_swift_windows() -> DoctorCheckResult {
         CmdOutcome::TimedOut => DoctorCheckResult {
             id: "swift_windows".into(),
             title: "Swift (Windows)".into(),
-            status: DoctorStatus::Error,
-            detail: "Timed out checking swift --version.".into(),
+            status: DoctorStatus::Warn,
+            detail: "Timed out checking swift --version (only needed for Run on Windows).".into(),
             fix_action: None,
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "swift_windows".into(),
             title: "Swift (Windows)".into(),
-            status: DoctorStatus::Error,
-            detail: format!("Could not check Swift: {err}"),
+            status: DoctorStatus::Warn,
+            detail: format!("Only needed for Run on Windows ({err})"),
             fix_action: None,
         },
     }
@@ -467,7 +485,7 @@ async fn check_wsl_status() -> DoctorCheckResult {
     }
 }
 
-async fn check_wsl_distros() -> DoctorCheckResult {
+async fn check_wsl_distros() -> (DoctorCheckResult, Option<String>) {
     match exec_with_timeout("wsl", &["-l", "-v"]).await {
         CmdOutcome::Finished {
             success, stdout, ..
@@ -476,25 +494,44 @@ async fn check_wsl_distros() -> DoctorCheckResult {
             parse_wsl_distros(success, &decoded)
         }
         CmdOutcome::NotFound => parse_wsl_distros(false, ""),
-        CmdOutcome::TimedOut => DoctorCheckResult {
-            id: "wsl_distros".into(),
-            title: "WSL Distro (Ubuntu)".into(),
-            status: DoctorStatus::Error,
-            detail: "Timed out listing WSL distros.".into(),
-            fix_action: Some(DoctorFixAction::RunWslInstall),
-        },
-        CmdOutcome::Failed(err) => DoctorCheckResult {
-            id: "wsl_distros".into(),
-            title: "WSL Distro (Ubuntu)".into(),
-            status: DoctorStatus::Error,
-            detail: format!("Could not list WSL distros: {err}"),
-            fix_action: Some(DoctorFixAction::RunWslInstall),
-        },
+        CmdOutcome::TimedOut => (
+            DoctorCheckResult {
+                id: "wsl_distros".into(),
+                title: "WSL Distro (Ubuntu)".into(),
+                status: DoctorStatus::Error,
+                detail: "Timed out listing WSL distros.".into(),
+                fix_action: Some(DoctorFixAction::RunWslInstall),
+            },
+            None,
+        ),
+        CmdOutcome::Failed(err) => (
+            DoctorCheckResult {
+                id: "wsl_distros".into(),
+                title: "WSL Distro (Ubuntu)".into(),
+                status: DoctorStatus::Error,
+                detail: format!("Could not list WSL distros: {err}"),
+                fix_action: Some(DoctorFixAction::RunWslInstall),
+            },
+            None,
+        ),
     }
 }
 
-async fn check_swift_wsl() -> DoctorCheckResult {
-    match exec_with_timeout("wsl", &["-e", "bash", "-lc", "swift --version"]).await {
+async fn check_swift_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+    let Some(distro) = target_distro else {
+        return needs_ubuntu_card(
+            "swift_wsl",
+            "Swift (in WSL)",
+            Some(DoctorFixAction::RunWslSwiftInstall),
+        );
+    };
+
+    match exec_with_timeout(
+        "wsl",
+        &["-d", distro, "-e", "bash", "-lc", "swift --version"],
+    )
+    .await
+    {
         CmdOutcome::Finished {
             success,
             stdout,
@@ -509,21 +546,29 @@ async fn check_swift_wsl() -> DoctorCheckResult {
             id: "swift_wsl".into(),
             title: "Swift (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: "Timed out checking Swift inside WSL.".into(),
+            detail: format!("Timed out checking Swift inside {distro}."),
             fix_action: Some(DoctorFixAction::RunWslSwiftInstall),
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "swift_wsl".into(),
             title: "Swift (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: format!("Could not check Swift in WSL: {err}"),
+            detail: format!("Could not check Swift in {distro}: {err}"),
             fix_action: Some(DoctorFixAction::RunWslSwiftInstall),
         },
     }
 }
 
-async fn check_usbmuxd_wsl() -> DoctorCheckResult {
-    match exec_with_timeout("wsl", &["-e", "bash", "-lc", "which usbmuxd"]).await {
+async fn check_usbmuxd_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+    let Some(distro) = target_distro else {
+        return needs_ubuntu_card(
+            "usbmuxd_wsl",
+            "usbmuxd (in WSL)",
+            Some(DoctorFixAction::RunUsbmuxdInstall),
+        );
+    };
+
+    match exec_with_timeout("wsl", &["-d", distro, "-e", "bash", "-lc", "which usbmuxd"]).await {
         CmdOutcome::Finished {
             success, stdout, ..
         } => parse_usbmuxd(success, &String::from_utf8_lossy(&stdout)),
@@ -532,14 +577,14 @@ async fn check_usbmuxd_wsl() -> DoctorCheckResult {
             id: "usbmuxd_wsl".into(),
             title: "usbmuxd (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: "Timed out checking usbmuxd in WSL.".into(),
+            detail: format!("Timed out checking usbmuxd in {distro}."),
             fix_action: Some(DoctorFixAction::RunUsbmuxdInstall),
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "usbmuxd_wsl".into(),
             title: "usbmuxd (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: format!("Could not check usbmuxd: {err}"),
+            detail: format!("Could not check usbmuxd in {distro}: {err}"),
             fix_action: Some(DoctorFixAction::RunUsbmuxdInstall),
         },
     }
@@ -568,8 +613,21 @@ async fn check_usbipd_windows() -> DoctorCheckResult {
     }
 }
 
-async fn check_xtool_wsl() -> DoctorCheckResult {
-    match exec_with_timeout("wsl", &["-e", "bash", "-lc", "xtool --version"]).await {
+async fn check_xtool_wsl(target_distro: Option<&str>) -> DoctorCheckResult {
+    let Some(distro) = target_distro else {
+        return needs_ubuntu_card(
+            "xtool_wsl",
+            "xtool (in WSL)",
+            Some(DoctorFixAction::RunXtoolInstall),
+        );
+    };
+
+    match exec_with_timeout(
+        "wsl",
+        &["-d", distro, "-e", "bash", "-lc", "xtool --version"],
+    )
+    .await
+    {
         CmdOutcome::Finished {
             success,
             stdout,
@@ -584,22 +642,30 @@ async fn check_xtool_wsl() -> DoctorCheckResult {
             id: "xtool_wsl".into(),
             title: "xtool (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: "Timed out checking xtool in WSL.".into(),
+            detail: format!("Timed out checking xtool in {distro}."),
             fix_action: Some(DoctorFixAction::RunXtoolInstall),
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "xtool_wsl".into(),
             title: "xtool (in WSL)".into(),
             status: DoctorStatus::Error,
-            detail: format!("Could not check xtool: {err}"),
+            detail: format!("Could not check xtool in {distro}: {err}"),
             fix_action: Some(DoctorFixAction::RunXtoolInstall),
         },
     }
 }
 
-async fn check_ios_sdk() -> DoctorCheckResult {
+async fn check_ios_sdk(target_distro: Option<&str>) -> DoctorCheckResult {
+    let Some(distro) = target_distro else {
+        return needs_ubuntu_card(
+            "ios_sdk",
+            "iOS SDK (Xcode.xip)",
+            Some(DoctorFixAction::SelectXcodeXip),
+        );
+    };
+
     let cmd = "xtool sdk list 2>/dev/null || ls ~/.xtool/SDK 2>/dev/null";
-    match exec_with_timeout("wsl", &["-e", "bash", "-lc", cmd]).await {
+    match exec_with_timeout("wsl", &["-d", distro, "-e", "bash", "-lc", cmd]).await {
         CmdOutcome::Finished {
             success, stdout, ..
         } => parse_ios_sdk(success, &String::from_utf8_lossy(&stdout)),
@@ -608,14 +674,14 @@ async fn check_ios_sdk() -> DoctorCheckResult {
             id: "ios_sdk".into(),
             title: "iOS SDK (Xcode.xip)".into(),
             status: DoctorStatus::Error,
-            detail: "Timed out checking installed iOS SDK.".into(),
+            detail: format!("Timed out checking installed iOS SDK in {distro}."),
             fix_action: Some(DoctorFixAction::SelectXcodeXip),
         },
         CmdOutcome::Failed(err) => DoctorCheckResult {
             id: "ios_sdk".into(),
             title: "iOS SDK (Xcode.xip)".into(),
             status: DoctorStatus::Error,
-            detail: format!("Could not check iOS SDK: {err}"),
+            detail: format!("Could not check iOS SDK in {distro}: {err}"),
             fix_action: Some(DoctorFixAction::SelectXcodeXip),
         },
     }
@@ -654,29 +720,27 @@ fn check_github_token() -> DoctorCheckResult {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn run_all_checks() -> Result<Vec<DoctorCheckResult>, AppError> {
-    let (
-        swift_win,
-        vs_bt,
-        wsl_stat,
-        wsl_dist,
-        swift_wsl,
-        usbmuxd,
-        usbipd,
-        xtool,
-        ios_sdk,
-        gh_token,
-    ) = tokio::join!(
+pub async fn run_all_checks(
+    wsl_state: State<'_, WslState>,
+) -> Result<Vec<DoctorCheckResult>, AppError> {
+    // Run Windows-side checks and distro discovery in parallel first.
+    let (swift_win, vs_bt, wsl_stat, (wsl_dist, target_distro), usbipd, gh_token) = tokio::join!(
         check_swift_windows(),
         check_vs_build_tools(),
         check_wsl_status(),
         check_wsl_distros(),
-        check_swift_wsl(),
-        check_usbmuxd_wsl(),
         check_usbipd_windows(),
-        check_xtool_wsl(),
-        check_ios_sdk(),
         tokio::task::spawn_blocking(check_github_token),
+    );
+
+    wsl_state.set_target(target_distro.clone());
+
+    let target_ref = target_distro.as_deref();
+    let (swift_wsl, usbmuxd, xtool, ios_sdk) = tokio::join!(
+        check_swift_wsl(target_ref),
+        check_usbmuxd_wsl(target_ref),
+        check_xtool_wsl(target_ref),
+        check_ios_sdk(target_ref),
     );
 
     let github_result = gh_token.unwrap_or_else(|err| DoctorCheckResult {
@@ -702,17 +766,36 @@ pub async fn run_all_checks() -> Result<Vec<DoctorCheckResult>, AppError> {
 }
 
 #[tauri::command]
-pub async fn run_single_check(check_id: String) -> Result<DoctorCheckResult, AppError> {
+pub async fn run_single_check(
+    wsl_state: State<'_, WslState>,
+    check_id: String,
+) -> Result<DoctorCheckResult, AppError> {
     let result = match check_id.as_str() {
         "swift_windows" => check_swift_windows().await,
         "vs_build_tools" => check_vs_build_tools().await,
         "wsl_status" => check_wsl_status().await,
-        "wsl_distros" => check_wsl_distros().await,
-        "swift_wsl" => check_swift_wsl().await,
-        "usbmuxd_wsl" => check_usbmuxd_wsl().await,
+        "wsl_distros" => {
+            let (card, target) = check_wsl_distros().await;
+            wsl_state.set_target(target);
+            card
+        }
+        "swift_wsl" => {
+            let target = resolve_target_distro(&wsl_state).await;
+            check_swift_wsl(target.as_deref()).await
+        }
+        "usbmuxd_wsl" => {
+            let target = resolve_target_distro(&wsl_state).await;
+            check_usbmuxd_wsl(target.as_deref()).await
+        }
         "usbipd_windows" => check_usbipd_windows().await,
-        "xtool_wsl" => check_xtool_wsl().await,
-        "ios_sdk" => check_ios_sdk().await,
+        "xtool_wsl" => {
+            let target = resolve_target_distro(&wsl_state).await;
+            check_xtool_wsl(target.as_deref()).await
+        }
+        "ios_sdk" => {
+            let target = resolve_target_distro(&wsl_state).await;
+            check_ios_sdk(target.as_deref()).await
+        }
         "github_token" => tokio::task::spawn_blocking(check_github_token)
             .await
             .unwrap_or_else(|err| DoctorCheckResult {
@@ -733,12 +816,21 @@ pub async fn run_single_check(check_id: String) -> Result<DoctorCheckResult, App
     Ok(result)
 }
 
+async fn resolve_target_distro(wsl_state: &WslState) -> Option<String> {
+    if let Some(existing) = wsl_state.get_target() {
+        return Some(existing);
+    }
+    let (_, target) = check_wsl_distros().await;
+    wsl_state.set_target(target.clone());
+    target
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parses_swift_windows_version() {
+    fn parses_swift_windows_version_as_optional_warn_when_missing() {
         let ok = parse_swift_windows(
             true,
             "Swift version 6.0.2 (swift-6.0.2-RELEASE)\nTarget: x86_64-unknown-windows-msvc\n",
@@ -748,7 +840,8 @@ mod tests {
         assert!(ok.detail.contains("6.0.2"));
 
         let missing = parse_swift_windows(false, "", "'swift' is not recognized");
-        assert_eq!(missing.status, DoctorStatus::Missing);
+        assert_eq!(missing.status, DoctorStatus::Warn);
+        assert_eq!(missing.detail, "Only needed for Run on Windows");
         assert!(missing.fix_action.is_some());
     }
 
@@ -779,18 +872,25 @@ mod tests {
     }
 
     #[test]
-    fn parses_wsl_distros_output() {
-        let sample = "  NAME      STATE           VERSION\r\n* Ubuntu    Running         2\r\n";
-        let ok = parse_wsl_distros(true, sample);
-        assert_eq!(ok.status, DoctorStatus::Ok);
-        assert!(ok.detail.contains("Ubuntu (v2)"));
+    fn parses_wsl_distros_ignoring_docker_desktop() {
+        let docker_only =
+            "  NAME              STATE           VERSION\r\n* docker-desktop    Stopped         2\r\n";
+        let (card, target) = parse_wsl_distros(true, docker_only);
+        assert_eq!(card.status, DoctorStatus::Missing);
+        assert_eq!(card.detail, "Install Ubuntu");
+        assert_eq!(target, None);
 
-        let other = "  NAME      STATE           VERSION\r\n* Debian    Stopped         2\r\n";
-        let warn = parse_wsl_distros(true, other);
-        assert_eq!(warn.status, DoctorStatus::Warn);
+        let ubuntu =
+            "  NAME              STATE           VERSION\r\n* docker-desktop    Stopped         2\r\n  Ubuntu-24.04      Stopped         2\r\n";
+        let (card, target) = parse_wsl_distros(true, ubuntu);
+        assert_eq!(card.status, DoctorStatus::Ok);
+        assert_eq!(target.as_deref(), Some("Ubuntu-24.04"));
+        assert!(card.detail.contains("Ubuntu-24.04"));
 
-        let empty = parse_wsl_distros(false, "");
-        assert_eq!(empty.status, DoctorStatus::Missing);
+        let (empty_card, empty_target) = parse_wsl_distros(false, "");
+        assert_eq!(empty_card.status, DoctorStatus::Missing);
+        assert_eq!(empty_card.detail, "Install Ubuntu");
+        assert_eq!(empty_target, None);
     }
 
     #[test]
