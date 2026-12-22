@@ -10,6 +10,7 @@ import { CloudPage } from "@/features/cloud/CloudPage";
 import { BuildPage } from "@/features/build/BuildPage";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { DevicesPage } from "@/features/devices/DevicesPage";
 import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { useShortcuts } from "@/hooks/useShortcuts";
@@ -134,21 +135,6 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   wizardCompleted: false,
   setupBannerDismissed: false,
 };
-
-function PhasePlaceholder({
-  title,
-  detail,
-}: {
-  title: string;
-  detail: string;
-}) {
-  return (
-    <div className="glass-card flex max-w-lg flex-col gap-2 p-6">
-      <h1 className="text-base font-semibold text-[var(--color-text)]">{title}</h1>
-      <p className="text-xs leading-relaxed text-[var(--color-muted)]">{detail}</p>
-    </div>
-  );
-}
 
 export function App() {
   const [activePage, setActivePage] = useState<NavPage>("dashboard");
@@ -1142,9 +1128,19 @@ export function App() {
               />
             )}
             {activePage === "devices" && (
-              <PhasePlaceholder
-                title="Devices"
-                detail="Physical iPhone pairing and interactive xtool Apple ID login will arrive in Phase 4. You can manage USBIPD passthrough in the right sidebar today."
+              <DevicesPage
+                devices={usbipDevices}
+                loading={usbipLoading}
+                error={usbipError}
+                usbmuxdOk={
+                  checks.find((c) => c.id.toLowerCase().includes("usbmuxd"))?.status ===
+                  "ok"
+                }
+                onRefresh={() => void refreshUsbip()}
+                onBindDevice={(busid) => setBindBusidPrompt(busid)}
+                onAttachDevice={(busid) => void handleAttachDevice(busid)}
+                onOpenDoctor={() => setActivePage("dashboard")}
+                onOpenWizardUsbipd={() => handleOpenWizard(2)}
               />
             )}
             {activePage === "cloud" && (
