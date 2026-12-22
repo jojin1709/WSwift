@@ -1,0 +1,159 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+
+export interface AppError {
+  code: string;
+  message: string;
+  raw: string | null;
+  steps: string[];
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  author: string;
+}
+
+export type StreamKind = "stdout" | "stderr";
+
+export interface RunLogEvent {
+  runId: string;
+  stream: StreamKind;
+  lines: string[];
+}
+
+export interface RunExitEvent {
+  runId: string;
+  code: number | null;
+}
+
+export interface StartRunRequest {
+  program: string;
+  args: string[];
+  cwd?: string;
+  label?: string;
+}
+
+export interface StartRunResponse {
+  runId: string;
+  label: string;
+}
+
+export type DoctorStatus = "ok" | "warn" | "missing" | "error";
+
+export type DoctorFixAction =
+  | { type: "openInstallGuide"; url: string; label: string }
+  | { type: "runWslInstall" }
+  | { type: "runWslSwiftInstall" }
+  | { type: "runUsbmuxdInstall" }
+  | { type: "runXtoolInstall" }
+  | { type: "openXcodeDownload" }
+  | { type: "selectXcodeXip" }
+  | { type: "bindUsbip" }
+  | { type: "configureGithubToken" };
+
+export interface DoctorCheckResult {
+  id: string;
+  title: string;
+  status: DoctorStatus;
+  detail: string;
+  fixAction: DoctorFixAction | null;
+}
+
+export function isAppError(value: unknown): value is AppError {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    "message" in value &&
+    typeof (value as AppError).code === "string" &&
+    typeof (value as AppError).message === "string"
+  );
+}
+
+export async function getAppInfo(): Promise<AppInfo> {
+  return invoke<AppInfo>("app_info");
+}
+
+export async function startRun(request: StartRunRequest): Promise<StartRunResponse> {
+  return invoke<StartRunResponse>("start_run", { request });
+}
+
+export async function cancelRun(runId: string): Promise<void> {
+  return invoke<void>("cancel_run", { runId });
+}
+
+export async function onRunLog(
+  handler: (event: RunLogEvent) => void
+): Promise<UnlistenFn> {
+  return listen<RunLogEvent>("run:log", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onRunExit(
+  handler: (event: RunExitEvent) => void
+): Promise<UnlistenFn> {
+  return listen<RunExitEvent>("run:exit", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function runAllChecks(): Promise<DoctorCheckResult[]> {
+  return invoke<DoctorCheckResult[]>("run_all_checks");
+}
+
+export async function runSingleCheck(checkId: string): Promise<DoctorCheckResult> {
+  return invoke<DoctorCheckResult>("run_single_check", { checkId });
+}
+
+export async function convertToWslPath(path: string): Promise<string> {
+  return invoke<string>("convert_to_wsl_path", { path });
+}
+
+export async function pickXcodeXip(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "Select downloaded Xcode.xip",
+    filters: [{ name: "Xcode Archive", extensions: ["xip"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  await openUrl(url);
+}
+
+function getAppWindow() {
+  return getCurrentWindow();
+}
+
+export async function minimizeWindow(): Promise<void> {
+  await getAppWindow().minimize();
+}
+
+export async function toggleMaximizeWindow(): Promise<void> {
+  await getAppWindow().toggleMaximize();
+}
+
+export async function closeWindow(): Promise<void> {
+  await getAppWindow().close();
+}
+
+export async function isWindowMaximized(): Promise<boolean> {
+  return getAppWindow().isMaximized();
+}
+
+export async function onWindowResized(
+  handler: (maximized: boolean) => void
+): Promise<() => void> {
+  const win = getAppWindow();
+  const unlisten = await win.onResized(async () => {
+    handler(await win.isMaximized());
+  });
+  return unlisten;
+}

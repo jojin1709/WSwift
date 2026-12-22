@@ -1,0 +1,377 @@
+import { useState } from "react";
+import {
+  RefreshCw,
+  Wand2,
+  ExternalLink,
+  Terminal,
+  ShieldAlert,
+  Play,
+  Loader2,
+  X,
+} from "lucide-react";
+import type {
+  DoctorCheckResult,
+  DoctorFixAction,
+  DoctorStatus,
+  StartRunRequest,
+} from "@/lib/tauri";
+
+interface DoctorDashboardProps {
+  checks: DoctorCheckResult[];
+  loadingIds: Set<string>;
+  isCheckingAll: boolean;
+  isStartingRun: boolean;
+  errorMessage: string | null;
+  onRecheckAll: () => void;
+  onRecheckOne: (id: string) => void;
+  onOpenWizard: (initialStep?: number) => void;
+  onRunCommand: (request: StartRunRequest) => Promise<void>;
+  onOpenUrl: (url: string) => Promise<void>;
+  onSelectXip: () => Promise<void>;
+  onTestRun: () => void;
+  onClearError: () => void;
+}
+
+interface AdminPrompt {
+  title: string;
+  reason: string;
+  command: StartRunRequest;
+}
+
+function statusDotClass(status: DoctorStatus): string {
+  switch (status) {
+    case "ok":
+      return "bg-[var(--color-ok)]";
+    case "warn":
+      return "bg-[var(--color-warn)]";
+    case "error":
+      return "bg-[var(--color-error)]";
+    case "missing":
+      return "bg-[var(--color-muted)]";
+  }
+}
+
+function statusLabel(status: DoctorStatus): string {
+  switch (status) {
+    case "ok":
+      return "Ready";
+    case "warn":
+      return "Needs attention";
+    case "error":
+      return "Check error";
+    case "missing":
+      return "Missing";
+  }
+}
+
+function fixButtonLabel(action: DoctorFixAction): string {
+  switch (action.type) {
+    case "openInstallGuide":
+      return action.label;
+    case "runWslInstall":
+      return "Install WSL";
+    case "runWslSwiftInstall":
+      return "Setup Swift";
+    case "runUsbmuxdInstall":
+      return "Install usbmuxd";
+    case "runXtoolInstall":
+      return "Install xtool";
+    case "openXcodeDownload":
+      return "Get Xcode.xip";
+    case "selectXcodeXip":
+      return "Select .xip";
+    case "bindUsbip":
+      return "Attach iPhone";
+    case "configureGithubToken":
+      return "Add token";
+  }
+}
+
+export function DoctorDashboard({
+  checks,
+  loadingIds,
+  isCheckingAll,
+  isStartingRun,
+  errorMessage,
+  onRecheckAll,
+  onRecheckOne,
+  onOpenWizard,
+  onRunCommand,
+  onOpenUrl,
+  onSelectXip,
+  onTestRun,
+  onClearError,
+}: DoctorDashboardProps) {
+  const [adminPrompt, setAdminPrompt] = useState<AdminPrompt | null>(null);
+
+  const readyCount = checks.filter((c) => c.status === "ok").length;
+  const totalCount = checks.length;
+  const progressPct = totalCount === 0 ? 0 : Math.round((readyCount / totalCount) * 100);
+
+  const handleFixAction = (action: DoctorFixAction) => {
+    switch (action.type) {
+      case "openInstallGuide":
+        void onOpenUrl(action.url);
+        return;
+      case "openXcodeDownload":
+        void onOpenUrl("https://developer.apple.com/download/all/");
+        return;
+      case "runWslInstall":
+        setAdminPrompt({
+          title: "Install or update WSL2",
+          reason:
+            "Windows asks for administrator permission (UAC) because installing WSL2 enables Linux virtualization components.",
+          command: {
+            program: "wsl",
+            args: ["--install"],
+            label: "wsl --install",
+          },
+        });
+        return;
+      case "runWslSwiftInstall":
+        onOpenWizard(1);
+        return;
+      case "runUsbmuxdInstall":
+        void onRunCommand({
+          program: "wsl",
+          args: ["-e", "bash", "-lc", "sudo apt-get update && sudo apt-get install -y usbmuxd"],
+          label: "install usbmuxd",
+        });
+        return;
+      case "runXtoolInstall":
+        onOpenWizard(3);
+        return;
+      case "selectXcodeXip":
+        void onSelectXip();
+        return;
+      case "bindUsbip":
+        setAdminPrompt({
+          title: "List & share iPhone via USBIPD",
+          reason:
+            "Binding a USB device for WSL2 requires administrator privileges. First we'll list connected USB devices so you can check the iPhone's BUSID.",
+          command: {
+            program: "usbipd",
+            args: ["list"],
+            label: "usbipd list",
+          },
+        });
+        return;
+      case "configureGithubToken":
+        onOpenWizard(0);
+        return;
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Header & Health Bar */}
+      <div className="glass-card flex flex-col gap-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight text-[var(--color-text)]">
+              Environment Doctor
+            </h1>
+            <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+              Checks local Windows, WSL2, iPhone passthrough, and Cloud Mac prerequisites in parallel.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isStartingRun}
+              onClick={onTestRun}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] transition-colors duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Test run</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenWizard(0)}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] transition-colors duration-150 hover:bg-[var(--color-surface-hover)]"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-[var(--color-amber)]" aria-hidden="true" />
+              <span>Setup Wizard</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isCheckingAll}
+              onClick={onRecheckAll}
+              className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] transition-colors duration-150 hover:bg-[var(--color-orange)] disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isCheckingAll ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{isCheckingAll ? "Checking..." : "Re-check all"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-[var(--color-text)]">
+              {totalCount === 0
+                ? "Running initial checks..."
+                : `${readyCount}/${totalCount} ready`}
+            </span>
+            <span className="font-mono text-[11px] text-[var(--color-muted)]">
+              {progressPct}%
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white/5">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ease-out ${
+                progressPct === 100 ? "bg-[var(--color-ok)]" : "bg-[var(--color-amber)]"
+              }`}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-[var(--radius-button)] border border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3 py-2 text-xs text-[var(--color-text)]"
+          >
+            <span className="text-[var(--color-error)]">{errorMessage}</span>
+            <button
+              type="button"
+              onClick={onClearError}
+              aria-label="Dismiss error"
+              className="rounded p-0.5 text-[var(--color-muted)] hover:bg-white/10 hover:text-[var(--color-text)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Cards Grid */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {checks.map((check) => {
+          const isLoading = loadingIds.has(check.id);
+          return (
+            <article
+              key={check.id}
+              className="glass-card flex flex-col justify-between gap-3 p-4"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {isLoading ? (
+                      <Loader2
+                        className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--color-amber)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(check.status)}`}
+                        title={statusLabel(check.status)}
+                      />
+                    )}
+                    <h2 className="truncate text-xs font-semibold text-[var(--color-text)]">
+                      {check.title}
+                    </h2>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => onRecheckOne(check.id)}
+                    aria-label={`Re-check ${check.title}`}
+                    title="Re-check"
+                    className="rounded p-1 text-[var(--color-muted)] transition-colors duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-40"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isLoading ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+
+                <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--color-muted)]">
+                  {isLoading ? "Checking..." : check.detail}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--color-muted)]">
+                  {statusLabel(check.status)}
+                </span>
+
+                {check.fixAction && (
+                  <button
+                    type="button"
+                    disabled={isLoading || isStartingRun}
+                    onClick={() => check.fixAction && handleFixAction(check.fixAction)}
+                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)] disabled:opacity-50"
+                  >
+                    {check.fixAction.type === "openInstallGuide" ||
+                    check.fixAction.type === "openXcodeDownload" ? (
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Terminal className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{fixButtonLabel(check.fixAction)}</span>
+                  </button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Admin Confirmation Modal */}
+      {adminPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={adminPrompt.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div className="glass-card flex w-full max-w-md flex-col gap-4 border-[var(--color-warn)]/30 bg-[#0F1218] p-5">
+            <div className="flex items-start gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-warn)]/15 text-[var(--color-warn)]">
+                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--color-text)]">
+                  {adminPrompt.title}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
+                  {adminPrompt.reason}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAdminPrompt(null)}
+                className="rounded-[var(--radius-button)] border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cmd = adminPrompt.command;
+                  setAdminPrompt(null);
+                  void onRunCommand(cmd);
+                }}
+                className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
+              >
+                Continue & run
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  cancelRun as ipcCancelRun,
+  isAppError,
+  onRunExit,
+  onRunLog,
+  startRun as ipcStartRun,
+  type AppError,
+  type StartRunRequest,
+  type StreamKind,
+} from "@/lib/tauri";
+
+export type RunStatus = "running" | "exited" | "cancelled";
+
+export interface RunLogChunk {
+  stream: StreamKind;
+  lines: string[];
+}
+
+export interface RunRecord {
+  runId: string;
+  label: string;
+  status: RunStatus;
+  exitCode: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  chunks: RunLogChunk[];
+}
+
+export interface RunStreamSubscriber {
+  onChunk: (runId: string, chunk: RunLogChunk) => void;
+  onClear: (runId: string) => void;
+}
+
+export interface UseRunResult {
+  runs: RunRecord[];
+  activeRunId: string | null;
+  activeRun: RunRecord | null;
+  isStarting: boolean;
+  error: AppError | null;
+  setActiveRunId: (runId: string | null) => void;
+  startRun: (request: StartRunRequest) => Promise<string | null>;
+  cancelRun: (runId: string) => Promise<void>;
+  clearRun: (runId: string) => void;
+  closeRun: (runId: string) => void;
+  clearError: () => void;
+  subscribe: (subscriber: RunStreamSubscriber) => () => void;
+  getRunText: (runId: string) => string;
+}
+
+function toAppError(err: unknown, fallbackMessage: string): AppError {
+  if (isAppError(err)) {
+    return err;
+  }
+  return {
+    code: "UNKNOWN",
+    message: fallbackMessage,
+    raw: err instanceof Error ? err.message : String(err),
+    steps: [],
+  };
+}
+
+export function useRun(): UseRunResult {
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+
+  const runsRef = useRef<RunRecord[]>(runs);
+  runsRef.current = runs;
+
+  const subscribersRef = useRef<Set<RunStreamSubscriber>>(new Set());
+
+  const subscribe = useCallback((subscriber: RunStreamSubscriber) => {
+    subscribersRef.current.add(subscriber);
+    return () => {
+      subscribersRef.current.delete(subscriber);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlistenLog: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
+
+    onRunLog((event) => {
+      if (!active) return;
+      const chunk: RunLogChunk = { stream: event.stream, lines: event.lines };
+
+      setRuns((prev) =>
+        prev.map((run) =>
+          run.runId === event.runId
+            ? { ...run, chunks: [...run.chunks, chunk] }
+            : run
+        )
+      );
+
+      for (const subscriber of subscribersRef.current) {
+        subscriber.onChunk(event.runId, chunk);
+      }
+    })
+      .then((fn) => {
+        if (active) unlistenLog = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime (e.g. plain Vite browser preview)
+      });
+
+    onRunExit((event) => {
+      if (!active) return;
+      const now = Date.now();
+      setRuns((prev) =>
+        prev.map((run) => {
+          if (run.runId !== event.runId) return run;
+          return {
+            ...run,
+            status: run.status === "cancelled" ? "cancelled" : "exited",
+            exitCode: event.code,
+            finishedAt: now,
+          };
+        })
+      );
+    })
+      .then((fn) => {
+        if (active) unlistenExit = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      active = false;
+      unlistenLog?.();
+      unlistenExit?.();
+    };
+  }, []);
+
+  const startRun = useCallback(
+    async (request: StartRunRequest): Promise<string | null> => {
+      setIsStarting(true);
+      setError(null);
+      try {
+        const res = await ipcStartRun(request);
+        const newRun: RunRecord = {
+          runId: res.runId,
+          label: res.label,
+          status: "running",
+          exitCode: null,
+          startedAt: Date.now(),
+          finishedAt: null,
+          chunks: [],
+        };
+        setRuns((prev) => [...prev, newRun]);
+        setActiveRunId(res.runId);
+        return res.runId;
+      } catch (err) {
+        setError(toAppError(err, "Could not start the command."));
+        return null;
+      } finally {
+        setIsStarting(false);
+      }
+    },
+    []
+  );
+
+  const cancelRun = useCallback(async (runId: string): Promise<void> => {
+    setError(null);
+    setRuns((prev) =>
+      prev.map((run) =>
+        run.runId === runId && run.status === "running"
+          ? { ...run, status: "cancelled", finishedAt: Date.now() }
+          : run
+      )
+    );
+    try {
+      await ipcCancelRun(runId);
+    } catch (err) {
+      setError(toAppError(err, "Could not cancel the running command."));
+    }
+  }, []);
+
+  const clearRun = useCallback((runId: string) => {
+    setRuns((prev) =>
+      prev.map((run) => (run.runId === runId ? { ...run, chunks: [] } : run))
+    );
+    for (const subscriber of subscribersRef.current) {
+      subscriber.onClear(runId);
+    }
+  }, []);
+
+  const closeRun = useCallback((runId: string) => {
+    setRuns((prev) => {
+      const idx = prev.findIndex((r) => r.runId === runId);
+      if (idx === -1) return prev;
+      const next = prev.filter((r) => r.runId !== runId);
+      setActiveRunId((current) => {
+        if (current !== runId) return current;
+        if (next.length === 0) return null;
+        return next[Math.min(idx, next.length - 1)].runId;
+      });
+      return next;
+    });
+  }, []);
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
+  const getRunText = useCallback((runId: string): string => {
+    const run = runsRef.current.find((r) => r.runId === runId);
+    if (!run) return "";
+    return run.chunks.flatMap((chunk) => chunk.lines).join("\n");
+  }, []);
+
+  const activeRun =
+    activeRunId === null
+      ? null
+      : (runs.find((r) => r.runId === activeRunId) ?? null);
+
+  return {
+    runs,
+    activeRunId,
+    activeRun,
+    isStarting,
+    error,
+    setActiveRunId,
+    startRun,
+    cancelRun,
+    clearRun,
+    closeRun,
+    clearError,
+    subscribe,
+    getRunText,
+  };
+}

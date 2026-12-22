@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+
+@theme {
+  --color-bg: #0b0d11;
+  --color-surface: rgba(255, 255, 255, 0.03);
+  --color-surface-hover: rgba(255, 255, 255, 0.06);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-text: #e7e9ee;
+  --color-muted: #8a90a0;
+  --color-amber: #f59e0b;
+  --color-orange: #fb7c2a;
+  --color-ok: #22c55e;
+  --color-warn: #eab308;
+  --color-error: #ef4444;
+  --color-info: #38bdf8;
+
+  --shadow-amber-glow: 0 0 24px rgba(245, 158, 11, 0.18);
+
+  --radius-card: 12px;
+  --radius-button: 8px;
+
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+
+  /* Custom thin scrollbars (no default browser look) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.12);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.22);
+  }
+}
+
+.glass-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  backdrop-filter: blur(24px);
+}
+
+.amber-glow {
+  box-shadow: var(--shadow-amber-glow);
+}
+
+/* Fit xterm cleanly inside the Obsidian Amber log drawer */
+.wswift-xterm-host .xterm {
+  height: 100%;
+  padding: 6px 10px;
+}
+
+.wswift-xterm-host .xterm-viewport {
+  background-color: var(--color-bg) !important;
+}
+
+.wswift-xterm-nowrap {
+  overflow-x: auto !important;
+}
+
+.wswift-xterm-nowrap .xterm {
+  width: max-content;
+  min-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
