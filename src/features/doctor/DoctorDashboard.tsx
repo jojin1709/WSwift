@@ -137,7 +137,7 @@ export function DoctorDashboard({
         void onOpenUrl(action.url);
         return;
       case "openXcodeDownload":
-        void onOpenUrl("https://developer.apple.com/download/all/");
+        void onOpenUrl("https://developer.apple.com/download/all/?q=Xcode");
         return;
       case "runWslInstall":
         setAdminPrompt({
@@ -355,22 +355,36 @@ export function DoctorDashboard({
                 </span>
 
                 {check.fixAction && (
-                  <button
-                    type="button"
-                    disabled={isLoading || isStartingRun}
-                    onClick={() => check.fixAction && handleFixAction(check.fixAction)}
-                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)] disabled:opacity-50"
-                  >
-                    {check.fixAction.type === "openInstallGuide" &&
-                    !check.fixAction.url.includes("usbipd-win") ? (
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    ) : check.fixAction.type === "openXcodeDownload" ? (
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <Terminal className="h-3 w-3" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5">
+                    {check.fixAction.type === "selectXcodeXip" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onOpenUrl("https://developer.apple.com/download/all/?q=Xcode")
+                        }
+                        className="inline-flex items-center gap-1 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)]"
+                      >
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        <span>Download</span>
+                      </button>
                     )}
-                    <span>{fixButtonLabel(check.fixAction)}</span>
-                  </button>
+                    <button
+                      type="button"
+                      disabled={isLoading || isStartingRun}
+                      onClick={() => check.fixAction && handleFixAction(check.fixAction)}
+                      className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text)] transition-colors duration-150 hover:border-[var(--color-amber)]/40 hover:bg-[var(--color-amber)]/10 hover:text-[var(--color-amber)] disabled:opacity-50"
+                    >
+                      {check.fixAction.type === "openInstallGuide" &&
+                      !check.fixAction.url.includes("usbipd-win") ? (
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      ) : check.fixAction.type === "openXcodeDownload" ? (
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Terminal className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>{fixButtonLabel(check.fixAction)}</span>
+                    </button>
+                  </div>
                 )}
               </div>
             </article>

@@ -275,8 +275,14 @@ pub fn parse_usbipd_devices(stdout: &str) -> Vec<UsbipDevice> {
         }
 
         let vid_pid = parts[1];
-        let state = parts[parts.len() - 1];
-        let device = parts[2..parts.len() - 1].join(" ");
+        let (device, state) = if parts.len() >= 5
+            && parts[parts.len() - 2].eq_ignore_ascii_case("Not")
+            && parts[parts.len() - 1].eq_ignore_ascii_case("shared")
+        {
+            (parts[2..parts.len() - 2].join(" "), "Not shared")
+        } else {
+            (parts[2..parts.len() - 1].join(" "), parts[parts.len() - 1])
+        };
         let is_apple = vid_pid.to_ascii_lowercase().starts_with("05ac:");
 
         devices.push(UsbipDevice {
@@ -606,7 +612,8 @@ mod tests {
         assert_eq!(devices[0].busid, "1-2");
         assert_eq!(devices[0].vid_pid, "046d:c52b");
         assert!(!devices[0].is_apple);
-        assert_eq!(devices[0].state, "shared");
+        assert_eq!(devices[0].device, "Logitech USB Receiver");
+        assert_eq!(devices[0].state, "Not shared");
 
         assert_eq!(devices[1].busid, "2-4");
         assert_eq!(devices[1].vid_pid, "05ac:12a8");
