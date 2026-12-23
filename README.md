@@ -59,7 +59,12 @@
 
 **From the installer (Windows 10/11 64-bit):**
 
-1. Download [`WSwift_0.1.0_x64-setup.exe`](https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.1.0_x64-setup.exe) directly, or browse all versions on the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases).
+1. Download [`WSwift_0.1.0_x64-setup.exe`](https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.1.0_x64-setup.exe) directly, or browse all versions on the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases). Optionally verify the download against the release's `SHA256SUMS.txt`:
+
+   ```powershell
+   Get-FileHash .\WSwift_0.1.0_x64-setup.exe -Algorithm SHA256
+   # compare the hash (lowercase) with the line for WSwift_0.1.0_x64-setup.exe in SHA256SUMS.txt
+   ```
 2. Run it — it installs per-user (no administrator needed), creates a Start Menu shortcut called **WSwift**, and installs the Microsoft Edge WebView2 runtime via Microsoft's bootstrapper if your PC doesn't already have it (needs internet on a clean machine).
 3. The installer is currently **unsigned** (no code-signing certificate yet), so Windows SmartScreen may say “Windows protected your PC” — click **More info → Run anyway** if you downloaded it from the official releases page.
 

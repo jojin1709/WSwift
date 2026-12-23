@@ -45,6 +45,15 @@ jobs:
       - name: Build NSIS installer
         run: npm run tauri build -- --target x86_64-pc-windows-msvc
 
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "Installer .exe not found under target/x86_64-pc-windows-msvc/release/bundle/nsis" }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  $($installer.Name)`n", (New-Object System.Text.ASCIIEncoding))
+          Write-Output "SHA256SUMS.txt: $hash  $($installer.Name)"
+
       - name: Publish GitHub Release with installer asset
         uses: softprops/action-gh-release@v2
         with:
@@ -61,4 +70,6 @@ jobs:
             this official release page.
           draft: false
           prerelease: false
-          files: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          files: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            SHA256SUMS.txt
