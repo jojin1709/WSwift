@@ -156,8 +156,22 @@ pub struct RunHistoryEntry {
     pub log_text: Option<String>,
 }
 
-/// Cloud Preview artifacts extracted into `<project>/build/preview`:
-/// screenshots/videos are classified for in-app display.
+/// Metadata saved as `preview.json` next to each preview's files, so the
+/// Preview page can show the commit and time per preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewMetadata {
+    pub run_id: i64,
+    pub artifact_name: String,
+    pub commit_sha: Option<String>,
+    pub created_at: Option<String>,
+    pub downloaded_at: i64,
+    pub html_url: Option<String>,
+}
+
+/// Cloud Preview artifacts extracted into
+/// `<project>/build/preview/run-<id>`: screenshots/videos are classified
+/// for in-app display and the metadata is echoed back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewArtifactResult {
@@ -166,6 +180,7 @@ pub struct PreviewArtifactResult {
     pub screenshots: Vec<String>,
     pub videos: Vec<String>,
     pub files: Vec<String>,
+    pub metadata: PreviewMetadata,
 }
 
 /// Event payload after a successful local iOS build: where the IPA was
@@ -313,6 +328,10 @@ pub struct CloudRunStatus {
     pub html_url: String,
     pub estimated_macos_minutes: i64,
     pub steps: Vec<CloudStepStatus>,
+    /// Commit the run built (shown on the Preview page).
+    pub head_sha: Option<String>,
+    /// When GitHub created the run (RFC 3339).
+    pub created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

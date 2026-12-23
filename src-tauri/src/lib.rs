@@ -195,6 +195,7 @@ pub fn run() {
             commands::github::dispatch_preview_build,
             commands::github::poll_preview_run,
             commands::github::download_preview_artifact,
+            commands::github::list_preview_history,
             commands::github::read_preview_asset,
             commands::github::dispatch_cloud_build,
             commands::github::cancel_cloud_build,

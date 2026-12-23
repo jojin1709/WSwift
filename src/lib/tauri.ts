@@ -186,6 +186,8 @@ export interface CloudRunStatus {
   htmlUrl: string;
   estimatedMacosMinutes: number;
   steps: CloudStepStatus[];
+  headSha: string | null;
+  createdAt: string | null;
 }
 
 export interface CloudArtifactResult {
@@ -194,12 +196,22 @@ export interface CloudArtifactResult {
   extractedFiles: string[];
 }
 
+export interface PreviewMetadata {
+  runId: number;
+  artifactName: string;
+  commitSha: string | null;
+  createdAt: string | null;
+  downloadedAt: number;
+  htmlUrl: string | null;
+}
+
 export interface PreviewArtifactResult {
   artifactName: string;
   outputDir: string;
   screenshots: string[];
   videos: string[];
   files: string[];
+  metadata: PreviewMetadata;
 }
 
 export interface CreateProjectRequest {
@@ -514,12 +526,24 @@ export async function pollPreviewRun(
 
 export async function downloadPreviewArtifact(
   projectId: string,
-  runId: number
+  runId: number,
+  commitSha: string | null,
+  createdAt: string | null,
+  htmlUrl: string | null
 ): Promise<PreviewArtifactResult> {
   return invoke<PreviewArtifactResult>("download_preview_artifact", {
     projectId,
     runId,
+    commitSha,
+    createdAt,
+    htmlUrl,
   });
+}
+
+export async function listPreviewHistory(
+  projectId: string
+): Promise<PreviewArtifactResult[]> {
+  return invoke<PreviewArtifactResult[]>("list_preview_history", { projectId });
 }
 
 export async function readPreviewAsset(

@@ -22,7 +22,7 @@ use tokio::process::Command;
 
 use crate::models::{
     AppError, CloudArtifactResult, CloudRunStatus, CloudStepStatus, GitHubAuthStatus,
-    PreviewArtifactResult,
+    PreviewArtifactResult, PreviewMetadata,
 };
 use crate::services::db::Database;
 
@@ -1160,6 +1160,14 @@ async fn fetch_latest_run(
             .to_string(),
         estimated_macos_minutes: 0,
         steps: Vec::new(),
+        head_sha: run
+            .get("head_sha")
+            .and_then(Value::as_str)
+            .map(String::from),
+        created_at: run
+            .get("created_at")
+            .and_then(Value::as_str)
+            .map(String::from),
     })
 }
 
@@ -1350,6 +1358,14 @@ async fn fetch_run_status(
         html_url,
         estimated_macos_minutes: estimated,
         steps,
+        head_sha: parsed
+            .get("head_sha")
+            .and_then(Value::as_str)
+            .map(String::from),
+        created_at: parsed
+            .get("created_at")
+            .and_then(Value::as_str)
+            .map(String::from),
     })
 }
 
@@ -1807,12 +1823,136 @@ pub fn preview_asset_mime(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Downloads the `simulator-preview` artifact into `<project>/build/preview`.
+/// How many previews are kept per project in `<project>/build/preview`.
+pub const PREVIEW_HISTORY_KEEP: usize = 5;
+pub const PREVIEW_METADATA_FILE: &str = "preview.json";
+
+pub fn parse_preview_metadata(text: &str) -> Option<PreviewMetadata> {
+    serde_json::from_str::<PreviewMetadata>(text).ok()
+}
+
+fn classify_preview_files(files: &[String]) -> (Vec<String>, Vec<String>) {
+    let screenshots = files
+        .iter()
+        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("image/")))
+        .cloned()
+        .collect();
+    let videos = files
+        .iter()
+        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("video/")))
+        .cloned()
+        .collect();
+    (screenshots, videos)
+}
+
+fn preview_result_from_dir(
+    dir: &Path,
+    metadata: PreviewMetadata,
+) -> Result<PreviewArtifactResult, AppError> {
+    let files: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|err| {
+            AppError::new("READ_FAILED", "Could not read the preview folder.")
+                .with_raw(err.to_string())
+        })?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter(|e| e.file_name() != PREVIEW_METADATA_FILE)
+        .map(|e| crate::services::paths::clean_path_str(&dir.join(e.file_name()).to_string_lossy()))
+        .collect();
+    let (screenshots, videos) = classify_preview_files(&files);
+    Ok(PreviewArtifactResult {
+        artifact_name: metadata.artifact_name.clone(),
+        output_dir: crate::services::paths::clean_path_str(&dir.to_string_lossy()),
+        screenshots,
+        videos,
+        files,
+        metadata,
+    })
+}
+
+/// Deletes the oldest preview folders beyond `keep`, using each folder's
+/// `preview.json` `downloadedAt` (fallback: folder modified time).
+/// Returns the number of folders removed.
+pub fn prune_preview_history(root: &Path, keep: usize) -> Result<usize, AppError> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Ok(0);
+    };
+    let mut dirs: Vec<(i64, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let meta_path = path.join(PREVIEW_METADATA_FILE);
+        let stamp = std::fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|text| parse_preview_metadata(&text))
+            .map(|m| m.downloaded_at)
+            .or_else(|| {
+                std::fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+            })
+            .unwrap_or(0);
+        dirs.push((stamp, path));
+    }
+    dirs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut removed = 0usize;
+    for (_, dir) in dirs.into_iter().skip(keep) {
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Lists the stored previews (newest first, at most `PREVIEW_HISTORY_KEEP`)
+/// so the Preview page can show each one's commit and time.
+#[tauri::command]
+pub fn list_preview_history(
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<Vec<PreviewArtifactResult>, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let preview_root = Path::new(&project.path).join("build").join("preview");
+    let Ok(entries) = std::fs::read_dir(&preview_root) else {
+        return Ok(Vec::new());
+    };
+    let mut results = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(text) = std::fs::read_to_string(dir.join(PREVIEW_METADATA_FILE)) else {
+            continue;
+        };
+        let Some(metadata) = parse_preview_metadata(&text) else {
+            continue;
+        };
+        if let Ok(result) = preview_result_from_dir(&dir, metadata) {
+            results.push(result);
+        }
+    }
+    results.sort_by_key(|a| std::cmp::Reverse(a.metadata.downloaded_at));
+    Ok(results)
+}
+
+/// Downloads the `simulator-preview` artifact into
+/// `<project>/build/preview/run-<runId>`, writes `preview.json` (commit +
+/// time), and keeps only the newest `PREVIEW_HISTORY_KEEP` previews.
 #[tauri::command]
 pub async fn download_preview_artifact(
     db: State<'_, Database>,
     project_id: String,
     run_id: i64,
+    commit_sha: Option<String>,
+    created_at: Option<String>,
+    html_url: Option<String>,
 ) -> Result<PreviewArtifactResult, AppError> {
     let project = db.get_project(&project_id)?.ok_or_else(|| {
         AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
@@ -1835,7 +1975,12 @@ pub async fn download_preview_artifact(
     )
     .await?;
 
-    let out_dir = PathBuf::from(&project.path).join("build").join("preview");
+    let preview_root = PathBuf::from(&project.path).join("build").join("preview");
+    let out_dir = preview_root.join(format!("run-{run_id}"));
+    // Re-downloading the same run replaces its folder.
+    if out_dir.exists() {
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
     std::fs::create_dir_all(&out_dir).map_err(|err| {
         AppError::new(
             "WRITE_FAILED",
@@ -1845,23 +1990,33 @@ pub async fn download_preview_artifact(
     })?;
 
     let files = extract_artifact_zip(&zip_bytes, &out_dir, ExtractLimits::default())?;
-    let screenshots: Vec<String> = files
-        .iter()
-        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("image/")))
-        .cloned()
-        .collect();
-    let videos: Vec<String> = files
-        .iter()
-        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("video/")))
-        .cloned()
-        .collect();
-
-    Ok(PreviewArtifactResult {
+    let metadata = PreviewMetadata {
+        run_id,
         artifact_name,
+        commit_sha,
+        created_at,
+        downloaded_at: crate::services::db::now_unix_secs(),
+        html_url,
+    };
+    std::fs::write(
+        out_dir.join(PREVIEW_METADATA_FILE),
+        serde_json::to_string_pretty(&metadata).unwrap_or_default(),
+    )
+    .map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not save preview metadata.").with_raw(err.to_string())
+    })?;
+
+    // Keep only the newest previews for this project.
+    let _ = prune_preview_history(&preview_root, PREVIEW_HISTORY_KEEP);
+
+    let (screenshots, videos) = classify_preview_files(&files);
+    Ok(PreviewArtifactResult {
+        artifact_name: metadata.artifact_name.clone(),
         output_dir: crate::services::paths::clean_path_str(&out_dir.to_string_lossy()),
         screenshots,
         videos,
         files,
+        metadata,
     })
 }
 
@@ -2235,6 +2390,69 @@ mod tests {
         let err = extract_artifact_zip(&zip, &out, ExtractLimits::default()).unwrap_err();
         assert_eq!(err.code, "UNSAFE_ARTIFACT");
         assert!(!outside.join("pwned.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_preview_metadata_round_trip() {
+        let meta = PreviewMetadata {
+            run_id: 42,
+            artifact_name: PREVIEW_ARTIFACT_NAME.into(),
+            commit_sha: Some("abc1234".into()),
+            created_at: Some("2026-12-23T10:00:00Z".into()),
+            downloaded_at: 1_700_000_000,
+            html_url: Some("https://github.com/o/r/actions/runs/42".into()),
+        };
+        let json = serde_json::to_string_pretty(&meta).unwrap();
+        assert_eq!(parse_preview_metadata(&json), Some(meta));
+        assert_eq!(parse_preview_metadata("not json"), None);
+        assert_eq!(parse_preview_metadata("{}"), None);
+    }
+
+    #[test]
+    fn prunes_preview_history_to_newest_five() {
+        let base = std::env::temp_dir().join(format!("wswift_prune_{}", uuid::Uuid::new_v4()));
+        let root = base.join("preview");
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 1..=7i64 {
+            let dir = root.join(format!("run-{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("screenshot.png"), b"x").unwrap();
+            let meta = PreviewMetadata {
+                run_id: i,
+                artifact_name: PREVIEW_ARTIFACT_NAME.into(),
+                commit_sha: None,
+                created_at: None,
+                downloaded_at: 1000 + i, // run-7 is newest
+                html_url: None,
+            };
+            std::fs::write(
+                dir.join(PREVIEW_METADATA_FILE),
+                serde_json::to_string(&meta).unwrap(),
+            )
+            .unwrap();
+        }
+        // A stray non-directory file is ignored.
+        std::fs::write(root.join("stray.txt"), b"x").unwrap();
+
+        let removed = prune_preview_history(&root, 5).unwrap();
+        assert_eq!(removed, 2);
+        for i in 1..=2i64 {
+            assert!(
+                !root.join(format!("run-{i}")).exists(),
+                "run-{i} should be pruned"
+            );
+        }
+        for i in 3..=7i64 {
+            assert!(
+                root.join(format!("run-{i}")).exists(),
+                "run-{i} should be kept"
+            );
+        }
+        assert!(root.join("stray.txt").exists());
+
+        // Pruning again is a no-op.
+        assert_eq!(prune_preview_history(&root, 5).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&base);
     }
 

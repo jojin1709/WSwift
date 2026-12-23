@@ -55,6 +55,7 @@ import {
   isAppError,
   isWindowFocused,
   linkProjectRepo,
+  listPreviewHistory,
   listProjects,
   moveProject,
   listRunHistory,
@@ -198,6 +199,7 @@ export function App() {
   const [previewArtifact, setPreviewArtifact] = useState<PreviewArtifactResult | null>(null);
   const [previewError, setPreviewError] = useState<AppError | null>(null);
   const [previewStatusMsg, setPreviewStatusMsg] = useState<string | null>(null);
+  const [previewHistory, setPreviewHistory] = useState<PreviewArtifactResult[]>([]);
   const previewRunIdRef = useRef<number | null>(null);
   const previewCancelRef = useRef(false);
   const [cloudError, setCloudError] = useState<AppError | null>(null);
@@ -386,6 +388,23 @@ export function App() {
       void refreshRunHistory();
     }
   }, [activePage, refreshRunHistory]);
+
+  // Load the stored previews (commit + time, newest first) when the
+  // Preview page opens or the active project changes.
+  useEffect(() => {
+    if (activePage !== "preview" || !activeProjectId) return;
+    let active = true;
+    listPreviewHistory(activeProjectId)
+      .then((list) => {
+        if (active) setPreviewHistory(list);
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+    return () => {
+      active = false;
+    };
+  }, [activePage, activeProjectId]);
 
   const handleOpenHistoryLogs = useCallback(
     (entry: RunHistoryEntry) => {
@@ -1155,8 +1174,17 @@ export function App() {
         if (status.status === "completed") {
           if (status.conclusion === "success") {
             setPreviewStatusMsg("Downloading preview artifacts...");
-            const downloaded = await downloadPreviewArtifact(activeProjectId, runId);
+            const downloaded = await downloadPreviewArtifact(
+              activeProjectId,
+              runId,
+              status.headSha,
+              status.createdAt,
+              status.htmlUrl || null
+            );
             setPreviewArtifact(downloaded);
+            listPreviewHistory(activeProjectId)
+              .then(setPreviewHistory)
+              .catch(() => {});
             setPreviewStatusMsg("Preview ready.");
             await finishRunHistory({
               id: historyId,
@@ -1635,6 +1663,8 @@ export function App() {
                 statusMessage={previewStatusMsg}
                 canPreview={previewAvailability.enabled && !previewBuilding}
                 disabledReason={previewAvailability.reason}
+                history={previewHistory}
+                onSelectPreview={(entry) => setPreviewArtifact(entry)}
                 onStartPreview={() => void handleStartCloudPreview()}
                 onCancelPreview={handleCancelPreview}
                 onOpenFolder={(id) => void handleOpenFolder(id)}

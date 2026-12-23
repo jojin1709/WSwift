@@ -30,10 +30,25 @@ interface PreviewPageProps {
   statusMessage: string | null;
   canPreview: boolean;
   disabledReason: string | null;
+  history: PreviewArtifactResult[];
+  onSelectPreview: (entry: PreviewArtifactResult) => void;
   onStartPreview: () => void;
   onCancelPreview: () => void;
   onOpenFolder: (projectId: string) => void;
   onOpenUrl: (url: string) => void;
+}
+
+function shortSha(sha: string | null): string {
+  return sha ? sha.slice(0, 7) : "unknown";
+}
+
+function formatWhen(value: string | null, fallbackUnix?: number): string {
+  if (value) {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toLocaleString();
+  }
+  if (fallbackUnix) return new Date(fallbackUnix * 1000).toLocaleString();
+  return "unknown time";
 }
 
 /**
@@ -51,6 +66,8 @@ export function PreviewPage({
   statusMessage,
   canPreview,
   disabledReason,
+  history,
+  onSelectPreview,
   onStartPreview,
   onCancelPreview,
   onOpenFolder,
@@ -211,6 +228,14 @@ export function PreviewPage({
               <span>Open preview folder</span>
             </button>
           </div>
+          <p className="text-[11px] text-[var(--color-muted)]">
+            Commit{" "}
+            <span className="font-mono text-[var(--color-text)]">
+              {shortSha(artifact.metadata.commitSha)}
+            </span>{" "}
+            · run {formatWhen(artifact.metadata.createdAt)} · downloaded{" "}
+            {formatWhen(null, artifact.metadata.downloadedAt)}
+          </p>
           <p className="font-mono text-[11px] text-[var(--color-muted)]">
             {artifact.outputDir}
           </p>
@@ -241,7 +266,38 @@ export function PreviewPage({
         </section>
       )}
 
-      {!artifact && !building && !run && (
+      {history.length > 0 && project && (
+        <section className="glass-card flex flex-col gap-2 p-5">
+          <h2 className="text-sm font-semibold text-[var(--color-text)]">
+            Last previews (kept: {history.length}/5)
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {history.map((entry) => {
+              const selected = artifact?.metadata.runId === entry.metadata.runId;
+              return (
+                <button
+                  key={entry.metadata.runId}
+                  type="button"
+                  onClick={() => onSelectPreview(entry)}
+                  className={`rounded-[var(--radius-button)] border px-2.5 py-1.5 text-left font-mono text-[11px] ${
+                    selected
+                      ? "border-[var(--color-amber)]/50 bg-[var(--color-amber)]/10 text-[var(--color-amber)]"
+                      : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                  }`}
+                >
+                  #{entry.metadata.runId} · {shortSha(entry.metadata.commitSha)} ·{" "}
+                  {formatWhen(entry.metadata.createdAt, entry.metadata.downloadedAt)}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[var(--color-muted)]">
+            Older previews are deleted automatically once a sixth one is downloaded.
+          </p>
+        </section>
+      )}
+
+      {!artifact && !building && !run && history.length === 0 && (
         <div className="glass-card flex flex-col items-center justify-center gap-2 p-10 text-center">
           <Camera className="h-8 w-8 text-[var(--color-muted)]" aria-hidden="true" />
           <p className="text-sm font-medium text-[var(--color-text)]">No preview yet</p>
