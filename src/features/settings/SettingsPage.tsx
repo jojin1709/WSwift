@@ -69,6 +69,9 @@ export function SettingsPage({
   const [wordWrap, setWordWrap] = useState(settings.editorWordWrap);
   const [reduceMotion, setReduceMotion] = useState(settings.reduceMotion);
   const [notifyBuild, setNotifyBuild] = useState(settings.notifyBuildFinished);
+  const [oauthClientDraft, setOauthClientDraft] = useState(
+    settings.githubOauthClientId ?? ""
+  );
   const [panelError, setPanelError] = useState<AppError | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);
@@ -97,6 +100,9 @@ export function SettingsPage({
   useEffect(() => {
     setNotifyBuild(settings.notifyBuildFinished);
   }, [settings.notifyBuildFinished]);
+  useEffect(() => {
+    setOauthClientDraft(settings.githubOauthClientId ?? "");
+  }, [settings.githubOauthClientId]);
 
   useEffect(() => {
     let active = true;
@@ -330,6 +336,34 @@ export function SettingsPage({
           Create a fine-grained or classic token with <strong>repo</strong> (read/write contents,
           workflows/push) and <strong>workflow</strong> scopes so WSwift can push the workflow
           file and dispatch <code className="font-mono">macos-latest</code> builds.
+        </p>
+        <label className="flex flex-col gap-1 text-[11px] font-medium text-[var(--color-text)]">
+          OAuth App client ID (enables “Sign in with GitHub” on the Cloud page)
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={oauthClientDraft}
+              onChange={(e) => setOauthClientDraft(e.target.value)}
+              placeholder="e.g. Ov23li…"
+              aria-label="GitHub OAuth App client ID"
+              className={`${inputClass} min-w-0 flex-1 font-mono`}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                void runSave("OAuth client ID", () =>
+                  onSaveSetting("github_oauth_client_id", oauthClientDraft.trim())
+                )
+              }
+              className={saveButtonClass}
+            >
+              Save
+            </button>
+          </div>
+        </label>
+        <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">
+          Create it at github.com/settings/developers → <strong>New OAuth App</strong>, enable
+          “Device flow”, then paste the client ID here. It is public, not a secret.
         </p>
       </section>
 

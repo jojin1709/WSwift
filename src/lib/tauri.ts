@@ -41,6 +41,7 @@ export interface AppSettings {
   wizardCompleted: boolean;
   setupBannerDismissed: boolean;
   notifyBuildFinished: boolean;
+  githubOauthClientId: string | null;
 }
 
 export interface AppInfo {
@@ -173,6 +174,14 @@ export interface GitHubAuthStatus {
   login: string | null;
   id: number | null;
   avatarUrl: string | null;
+}
+
+export interface DeviceFlowStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
 }
 
 export interface CloudStepStatus {
@@ -537,6 +546,16 @@ export async function clearEditorDraft(projectId: string, path: string): Promise
 
 export async function saveGithubToken(token: string): Promise<GitHubAuthStatus> {
   return invoke<GitHubAuthStatus>("save_github_token", { token });
+}
+
+export async function startGithubDeviceFlow(): Promise<DeviceFlowStart> {
+  return invoke<DeviceFlowStart>("start_github_device_flow");
+}
+
+export async function pollGithubDeviceFlow(
+  deviceCode: string
+): Promise<GitHubAuthStatus | null> {
+  return invoke<GitHubAuthStatus | null>("poll_github_device_flow", { deviceCode });
 }
 
 export async function getGithubAuthStatus(): Promise<GitHubAuthStatus> {

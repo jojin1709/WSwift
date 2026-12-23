@@ -163,6 +163,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   wizardCompleted: false,
   setupBannerDismissed: false,
   notifyBuildFinished: true,
+  githubOauthClientId: null,
 };
 
 export function App() {
@@ -1712,6 +1713,10 @@ export function App() {
                 onCancelBuild={() => void handleCancelCloudBuild()}
                 onSaveToken={handleSaveGithubToken}
                 onDeleteToken={handleDeleteGithubToken}
+                onGithubSignedIn={(status) => {
+                  setGithubAuth(status);
+                  void handleRecheckOne("github_token");
+                }}
                 onLinkRepo={handleLinkRepo}
                 onCreateRepo={handleCreateRepo}
                 onStartCloudBuild={handleStartCloudBuild}

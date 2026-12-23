@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Cloud,
   KeyRound,
@@ -16,10 +16,14 @@ import {
   Square,
 } from "lucide-react";
 import {
+  formatAppError,
   isAppError,
+  pollGithubDeviceFlow,
+  startGithubDeviceFlow,
   type AppError,
   type CloudArtifactResult,
   type CloudRunStatus,
+  type DeviceFlowStart,
   type GitHubAuthStatus,
   type Project,
 } from "@/lib/tauri";
@@ -48,6 +52,7 @@ interface CloudPageProps {
   onCancelBuild: () => void;
   onSaveToken: (token: string) => Promise<void>;
   onDeleteToken: () => Promise<void>;
+  onGithubSignedIn: (status: GitHubAuthStatus) => void;
   onLinkRepo: (slug: string) => Promise<void>;
   onCreateRepo: (name: string, isPrivate: boolean) => Promise<void>;
   onStartCloudBuild: () => Promise<void>;
@@ -68,6 +73,7 @@ export function CloudPage({
   onCancelBuild,
   onSaveToken,
   onDeleteToken,
+  onGithubSignedIn,
   onLinkRepo,
   onCreateRepo,
   onStartCloudBuild,
@@ -80,6 +86,52 @@ export function CloudPage({
   const [busy, setBusy] = useState(false);
   const [downloadingAgain, setDownloadingAgain] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+
+  const [device, setDevice] = useState<DeviceFlowStart | null>(null);
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+
+  const handleStartGithubLogin = async () => {
+    setDeviceError(null);
+    setDeviceBusy(true);
+    try {
+      const started = await startGithubDeviceFlow();
+      setDevice(started);
+    } catch (err) {
+      setDeviceError(formatAppError(err, "Could not start GitHub sign-in."));
+    } finally {
+      setDeviceBusy(false);
+    }
+  };
+
+  // Poll the device-flow token endpoint until GitHub returns a token.
+  useEffect(() => {
+    if (!device) return;
+    let active = true;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const status = await pollGithubDeviceFlow(device.deviceCode);
+        if (!active) return;
+        if (status) {
+          setDevice(null);
+          onGithubSignedIn(status);
+          return;
+        }
+        timer = window.setTimeout(poll, device.interval * 1000);
+      } catch (err) {
+        if (active) {
+          setDevice(null);
+          setDeviceError(formatAppError(err, "GitHub sign-in failed."));
+        }
+      }
+    };
+    timer = window.setTimeout(poll, device.interval * 1000);
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [device, onGithubSignedIn]);
 
   const handleDownloadAgain = async () => {
     setDownloadingAgain(true);
@@ -216,6 +268,32 @@ export function CloudPage({
             <p className="text-xs text-[var(--color-muted)]">
               Paste a GitHub Personal Access Token with <strong>repo</strong> and <strong>workflow</strong> scopes. It is validated via <code className="font-mono">GET /user</code> and stored only in Windows Credential Manager (never in SQLite or logs).
             </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleStartGithubLogin()}
+                disabled={deviceBusy || device !== null}
+                className="rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+              >
+                {deviceBusy ? "Starting…" : "Sign in with GitHub"}
+              </button>
+              {device && (
+                <span className="text-[11px] text-[var(--color-amber)]">
+                  Enter code <strong className="font-mono">{device.userCode}</strong> at{" "}
+                  <button
+                    type="button"
+                    onClick={() => onOpenUrl(device.verificationUri)}
+                    className="underline"
+                  >
+                    github.com/login/device
+                  </button>{" "}
+                  (waiting…)
+                </span>
+              )}
+              {deviceError && (
+                <span className="text-[11px] text-[var(--color-error)]">{deviceError}</span>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <input
                 type="password"

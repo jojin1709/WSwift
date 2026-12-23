@@ -21,8 +21,8 @@ use tauri::{Manager, State};
 use tokio::process::Command;
 
 use crate::models::{
-    AppError, CloudArtifactResult, CloudRunStatus, CloudStepStatus, GitHubAuthStatus,
-    PreviewArtifactResult, PreviewMetadata,
+    AppError, CloudArtifactResult, CloudRunStatus, CloudStepStatus, DeviceFlowStart,
+    GitHubAuthStatus, PreviewArtifactResult, PreviewMetadata,
 };
 use crate::services::db::Database;
 
@@ -337,6 +337,177 @@ fn map_github_status_error(status: StatusCode, body: &str) -> AppError {
             format!("GitHub API returned status {}.", status.as_u16()),
         )
         .with_raw(body.to_string()),
+    }
+}
+
+pub const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
+pub const GITHUB_ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+
+/// Outcome of one device-flow token poll (pure, unit-tested).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceTokenOutcome {
+    Token(String),
+    Pending,
+    SlowDown,
+    Expired,
+    Denied,
+    Failed(String),
+}
+
+pub fn parse_device_code_response(json: &Value) -> Result<DeviceFlowStart, AppError> {
+    let device_code = json
+        .get("device_code")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            AppError::new("GITHUB_OAUTH_ERROR", "GitHub did not return a device code.")
+                .with_raw(json.to_string())
+        })?;
+    Ok(DeviceFlowStart {
+        device_code: device_code.to_string(),
+        user_code: json
+            .get("user_code")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        verification_uri: json
+            .get("verification_uri")
+            .and_then(Value::as_str)
+            .unwrap_or("https://github.com/login/device")
+            .to_string(),
+        expires_in: json
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(900),
+        interval: json
+            .get("interval")
+            .and_then(Value::as_i64)
+            .unwrap_or(5)
+            .max(5),
+    })
+}
+
+pub fn parse_device_token_response(json: &Value) -> DeviceTokenOutcome {
+    if let Some(token) = json.get("access_token").and_then(Value::as_str) {
+        return DeviceTokenOutcome::Token(token.to_string());
+    }
+    match json.get("error").and_then(Value::as_str).unwrap_or("") {
+        "authorization_pending" => DeviceTokenOutcome::Pending,
+        "slow_down" => DeviceTokenOutcome::SlowDown,
+        "expired_token" => DeviceTokenOutcome::Expired,
+        "access_denied" => DeviceTokenOutcome::Denied,
+        "" => DeviceTokenOutcome::Failed("GitHub returned no token and no error.".into()),
+        other => DeviceTokenOutcome::Failed(
+            json.get("error_description")
+                .and_then(Value::as_str)
+                .unwrap_or(other)
+                .to_string(),
+        ),
+    }
+}
+
+fn oauth_client_id(db: &Database) -> Result<String, AppError> {
+    db.get_setting(crate::services::db::SETTING_GITHUB_OAUTH_CLIENT_ID)?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::new(
+                "OAUTH_CLIENT_ID_MISSING",
+                "Add your GitHub OAuth App client ID in Settings first (github.com/settings/developers → New OAuth App → enable Device Flow).",
+            )
+        })
+}
+
+/// Starts GitHub device-flow login (`github.com/login/device`).
+#[tauri::command]
+pub async fn start_github_device_flow(
+    db: State<'_, Database>,
+) -> Result<DeviceFlowStart, AppError> {
+    let client_id = oauth_client_id(&db)?;
+    let client = http_client()?;
+    let resp = client
+        .post(GITHUB_DEVICE_CODE_URL)
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/json")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("scope", "repo workflow"),
+        ])
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach github.com.").with_raw(err.to_string())
+        })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(map_github_status_error(status, &body));
+    }
+    let json: Value = serde_json::from_str(&body).map_err(|err| {
+        AppError::new(
+            "GITHUB_OAUTH_ERROR",
+            "GitHub returned an invalid device-code response.",
+        )
+        .with_raw(err.to_string())
+    })?;
+    parse_device_code_response(&json)
+}
+
+/// Polls the device-flow token endpoint once. `Ok(None)` means "still
+/// pending"; on success the token is stored in Credential Manager and the
+/// auth status returned.
+#[tauri::command]
+pub async fn poll_github_device_flow(
+    db: State<'_, Database>,
+    device_code: String,
+) -> Result<Option<GitHubAuthStatus>, AppError> {
+    let client_id = oauth_client_id(&db)?;
+    let client = http_client()?;
+    let resp = client
+        .post(GITHUB_ACCESS_TOKEN_URL)
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/json")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("device_code", device_code.as_str()),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ])
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach github.com.").with_raw(err.to_string())
+        })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(map_github_status_error(status, &body));
+    }
+    let json: Value = serde_json::from_str(&body).unwrap_or_default();
+    match parse_device_token_response(&json) {
+        DeviceTokenOutcome::Token(token) => {
+            let auth = validate_token_with_github(&token).await?;
+            let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|err| {
+                AppError::new(
+                    "KEYRING_ERROR",
+                    "Could not access Windows Credential Manager.",
+                )
+                .with_raw(err.to_string())
+            })?;
+            entry.set_password(&token).map_err(|err| {
+                AppError::new("KEYRING_ERROR", "Could not save the GitHub token.")
+                    .with_raw(err.to_string())
+            })?;
+            Ok(Some(auth))
+        }
+        DeviceTokenOutcome::Pending | DeviceTokenOutcome::SlowDown => Ok(None),
+        DeviceTokenOutcome::Expired => Err(AppError::new(
+            "OAUTH_EXPIRED",
+            "The sign-in code expired. Start GitHub sign-in again.",
+        )),
+        DeviceTokenOutcome::Denied => Err(AppError::new(
+            "OAUTH_DENIED",
+            "GitHub sign-in was cancelled.",
+        )),
+        DeviceTokenOutcome::Failed(message) => Err(AppError::new("GITHUB_OAUTH_ERROR", message)),
     }
 }
 
@@ -2078,6 +2249,52 @@ pub fn read_preview_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_device_flow_responses() {
+        let start = parse_device_code_response(&serde_json::json!({
+            "device_code": "dev123",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://github.com/login/device",
+            "expires_in": 900,
+            "interval": 5
+        }))
+        .unwrap();
+        assert_eq!(start.user_code, "ABCD-1234");
+        assert_eq!(start.interval, 5);
+        // Missing device_code is an error; tiny intervals are clamped to 5.
+        assert!(parse_device_code_response(&serde_json::json!({})).is_err());
+        let clamped = parse_device_code_response(&serde_json::json!({
+            "device_code": "d", "interval": 1
+        }))
+        .unwrap();
+        assert_eq!(clamped.interval, 5);
+
+        assert_eq!(
+            parse_device_token_response(&serde_json::json!({"error": "authorization_pending"})),
+            DeviceTokenOutcome::Pending
+        );
+        assert_eq!(
+            parse_device_token_response(&serde_json::json!({"error": "slow_down"})),
+            DeviceTokenOutcome::SlowDown
+        );
+        assert_eq!(
+            parse_device_token_response(&serde_json::json!({"error": "expired_token"})),
+            DeviceTokenOutcome::Expired
+        );
+        assert_eq!(
+            parse_device_token_response(&serde_json::json!({"error": "access_denied"})),
+            DeviceTokenOutcome::Denied
+        );
+        assert_eq!(
+            parse_device_token_response(&serde_json::json!({"access_token": "gho_x"})),
+            DeviceTokenOutcome::Token("gho_x".into())
+        );
+        assert!(matches!(
+            parse_device_token_response(&serde_json::json!({"error": "incorrect_client_credentials", "error_description": "bad client"})),
+            DeviceTokenOutcome::Failed(msg) if msg == "bad client"
+        ));
+    }
 
     #[test]
     fn validates_github_repo_slugs() {

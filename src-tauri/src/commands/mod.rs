@@ -10,9 +10,9 @@ use tauri::{AppHandle, Manager, State};
 use crate::models::{AppError, AppInfo, AppSettings, TranslatedError};
 use crate::services::db::{
     Database, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_PARENT_DIR, SETTING_DEFAULT_PARENT_DIR,
-    SETTING_EDITOR_FONT_SIZE, SETTING_EDITOR_WORD_WRAP, SETTING_NOTIFY_BUILD_FINISHED,
-    SETTING_REDUCE_MOTION, SETTING_SETUP_BANNER_DISMISSED, SETTING_WIZARD_COMPLETED,
-    SETTING_WSL_DISTRO, SETTING_WSL_USER,
+    SETTING_EDITOR_FONT_SIZE, SETTING_EDITOR_WORD_WRAP, SETTING_GITHUB_OAUTH_CLIENT_ID,
+    SETTING_NOTIFY_BUILD_FINISHED, SETTING_REDUCE_MOTION, SETTING_SETUP_BANNER_DISMISSED,
+    SETTING_WIZARD_COMPLETED, SETTING_WSL_DISTRO, SETTING_WSL_USER,
 };
 
 /// Settings keys the Settings page is allowed to write, with validation.
@@ -40,6 +40,20 @@ pub fn validate_setting(key: &str, value: &str) -> Result<String, AppError> {
                 ));
             }
             Ok(parsed.to_string())
+        }
+        SETTING_GITHUB_OAUTH_CLIENT_ID => {
+            if trimmed.is_empty()
+                || trimmed.len() > 100
+                || !trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+            {
+                return Err(AppError::new(
+                    "INVALID_SETTING",
+                    "GitHub OAuth client ID may only contain letters, digits, - _ and .",
+                ));
+            }
+            Ok(trimmed.to_string())
         }
         SETTING_EDITOR_WORD_WRAP
         | SETTING_REDUCE_MOTION
@@ -90,6 +104,8 @@ pub fn app_settings_from_db(db: &Database) -> Result<AppSettings, AppError> {
         reduce_motion: parse_bool_setting(get(SETTING_REDUCE_MOTION).as_deref()),
         wizard_completed: parse_bool_setting(get(SETTING_WIZARD_COMPLETED).as_deref()),
         setup_banner_dismissed: parse_bool_setting(get(SETTING_SETUP_BANNER_DISMISSED).as_deref()),
+        github_oauth_client_id: get(SETTING_GITHUB_OAUTH_CLIENT_ID)
+            .filter(|s| !s.trim().is_empty()),
         // Default on: only an explicit "false" turns notifications off.
         notify_build_finished: get(SETTING_NOTIFY_BUILD_FINISHED)
             .map(|v| !v.trim().eq_ignore_ascii_case("false"))

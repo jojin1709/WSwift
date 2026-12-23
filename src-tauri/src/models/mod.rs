@@ -56,6 +56,8 @@ pub struct AppSettings {
     pub reduce_motion: bool,
     pub wizard_completed: bool,
     pub setup_banner_dismissed: bool,
+    /// Public OAuth App client ID for GitHub device-flow login.
+    pub github_oauth_client_id: Option<String>,
     /// Windows notification when a build finishes while the window is
     /// not focused (defaults to on when never set).
     pub notify_build_finished: bool,
@@ -300,6 +302,17 @@ pub struct Project {
     pub last_cloud_run_id: Option<i64>,
     pub last_cloud_status: Option<String>,
     pub last_cloud_minutes: Option<i64>,
+}
+
+/// GitHub OAuth device-flow start response (shown to the user, then polled).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFlowStart {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: i64,
+    pub interval: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

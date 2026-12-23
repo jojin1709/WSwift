@@ -193,6 +193,8 @@ pub fn run() {
             commands::project::rename_project_file,
             commands::project::delete_project_file,
             commands::github::save_github_token,
+            commands::github::start_github_device_flow,
+            commands::github::poll_github_device_flow,
             commands::github::get_github_auth_status,
             commands::github::delete_github_token,
             commands::github::link_project_repo,
