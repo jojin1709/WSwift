@@ -16,6 +16,13 @@ fn contains(haystack: &str, needle: &str) -> bool {
         .contains(&needle.to_ascii_lowercase())
 }
 
+/// First Swift compiler diagnostic line (`file.swift:line:col: error: ...`).
+fn first_swift_diagnostic(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| line.contains(".swift:") && line.to_ascii_lowercase().contains("error:"))
+}
+
 /// Translates any error into plain English. Existing `steps` on the error
 /// are preserved (appended after rule steps, de-duplicated).
 pub fn translate_error(err: &AppError) -> TranslatedError {
@@ -140,6 +147,69 @@ pub fn translate_error(err: &AppError) -> TranslatedError {
                 "If it keeps failing, the pinned version in WSwift may be outdated; tell the developer (see services/pins.rs).",
             ],
         ),
+        // --- local iOS build failures (Phase 4a) ---
+        _ if first_swift_diagnostic(&haystack).is_some() => (
+            "Swift compile error",
+            format!(
+                "The Swift compiler rejected your code: {}",
+                first_swift_diagnostic(&haystack).unwrap_or_default()
+            ),
+            vec![
+                "Open the file at the reported line in the Quick editor and fix the error.",
+                "Then run Build iOS app locally again.",
+            ],
+        ),
+        _ if contains(&haystack, "xcode.xip")
+            || (contains(&haystack, "sdk")
+                && (contains(&haystack, "unable to find")
+                    || contains(&haystack, "not installed")
+                    || contains(&haystack, "could not find")
+                    || contains(&haystack, "missing"))
+                && !contains(&haystack, "android")) =>
+        {
+            (
+                "The iOS SDK isn't installed for xtool",
+                "The Darwin/iOS SDK that xtool needs was not found, so the build cannot start.".into(),
+                vec![
+                    "Open the Setup Wizard (Dashboard) step 4 and install the iOS SDK from your Xcode.xip.",
+                    "Then re-check the Doctor until the iOS SDK card is green, and build again.",
+                ],
+            )
+        }
+        _ if contains(&haystack, "package.swift")
+            && (contains(&haystack, "could not find")
+                || contains(&haystack, "not found")
+                || contains(&haystack, "no such file")) =>
+        {
+            (
+                "No Package.swift in this project",
+                "xtool builds SwiftPM projects only (no .xcodeproj), and this folder has no Package.swift.".into(),
+                vec![
+                    "Add or restore Package.swift in the project root (the Projects page can create a new SwiftPM project).",
+                    "SwiftUI apps on iOS need an xtool-style package (see the Projects page templates).",
+                ],
+            )
+        }
+        _ if ((contains(&haystack, "apple id")
+            || contains(&haystack, "apple developer"))
+            && (contains(&haystack, "login")
+                || contains(&haystack, "log in")
+                || contains(&haystack, "sign in")
+                || contains(&haystack, "auth")
+                || contains(&haystack, "required")))
+            || contains(&haystack, "not logged in") =>
+        {
+            (
+                "Apple ID sign-in is required",
+                "This step needs an Apple Developer Services login (for signing/installing). An unsigned build does not."
+                    .into(),
+                vec![
+                    "Run `xtool auth login` in a terminal inside WSL and sign in with your (secondary) Apple ID.",
+                    "Free Apple ID builds expire after 7 days.",
+                    "WSwift never asks for or stores your Apple ID password or 2FA code.",
+                ],
+            )
+        }
         _ if contains(&haystack, "authentication failed") => (
             "GitHub rejected your sign-in",
             "Git refused the push because the token was rejected. It may have expired or lacks the 'repo'/'workflow' scopes.".into(),
@@ -342,6 +412,56 @@ mod tests {
             .steps
             .iter()
             .any(|s| s.contains("frobnicate") || s.contains("off and on")));
+    }
+
+    #[test]
+    fn translates_local_ios_build_failures() {
+        // Real Swift compiler diagnostic format: file:line:col: error: ...
+        let compile = translate_error(&err(
+            "RUN_FAILED",
+            "xtool dev build --ipa failed (exit code 1)",
+            Some("/mnt/c/Users/jojin/proj/Sources/HelloSwift/ContentView.swift:12:5: error: cannot find 'foo' in scope"),
+        ));
+        assert!(compile.title.contains("Swift compile"), "{}", compile.title);
+        assert!(
+            compile.cause.contains("ContentView.swift:12:5"),
+            "{}",
+            compile.cause
+        );
+
+        let sdk = translate_error(&err(
+            "RUN_FAILED",
+            "failed",
+            Some("error: unable to find SDK 'iphoneos'"),
+        ));
+        assert!(sdk.title.contains("iOS SDK"), "{}", sdk.title);
+
+        let pkg = translate_error(&err(
+            "RUN_FAILED",
+            "failed",
+            Some("error: Could not find Package.swift in this directory or any of its parent directories."),
+        ));
+        assert!(pkg.title.contains("Package.swift"), "{}", pkg.title);
+
+        let apple = translate_error(&err(
+            "RUN_FAILED",
+            "failed",
+            Some("error: You are not logged in to Apple Developer Services"),
+        ));
+        assert!(apple.title.contains("Apple ID"), "{}", apple.title);
+        assert!(
+            apple.steps.iter().any(|s| s.contains("7 days")),
+            "{:?}",
+            apple.steps
+        );
+
+        // Existing rule: xtool itself missing.
+        let xtool = translate_error(&err(
+            "RUN_FAILED",
+            "failed",
+            Some("bash: xtool: command not found"),
+        ));
+        assert!(xtool.title.contains("xtool"), "{}", xtool.title);
     }
 
     #[test]
