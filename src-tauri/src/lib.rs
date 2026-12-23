@@ -94,6 +94,14 @@ fn install_panic_hook() {
 pub fn run() {
     install_panic_hook();
     tauri::Builder::default()
+        // Single instance: a second launch focuses the existing window
+        // instead of opening a duplicate (which would fight over SQLite).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(ProcessRunner::new())
@@ -188,6 +196,24 @@ pub fn run() {
 
 #[cfg(test)]
 mod capability_tests {
+    #[test]
+    fn single_instance_plugin_is_registered() {
+        let cargo_toml = include_str!("../Cargo.toml");
+        assert!(
+            cargo_toml.contains("tauri-plugin-single-instance"),
+            "single-instance plugin dependency missing"
+        );
+        let lib_rs = include_str!("lib.rs");
+        assert!(
+            lib_rs.contains("tauri_plugin_single_instance::init"),
+            "single-instance plugin must be registered (first) in the builder"
+        );
+        // Registered before dialog so a duplicate launch exits early.
+        let single_at = lib_rs.find("tauri_plugin_single_instance::init").unwrap();
+        let dialog_at = lib_rs.find("tauri_plugin_dialog::init").unwrap();
+        assert!(single_at < dialog_at);
+    }
+
     #[test]
     fn panic_text_is_redacted_and_formatted() {
         let token = "ghp_supersecret";
