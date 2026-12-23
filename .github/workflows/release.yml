@@ -63,11 +63,12 @@ jobs:
           body: |
             See CHANGELOG.md for what's new in this release.
 
-            Install: download `WSwift_0.1.0_x64-setup.exe` (per-user NSIS
-            installer, no administrator needed) and run it. The installer
-            is currently unsigned, so SmartScreen may warn on first run —
-            click "More info → Run anyway" only if you downloaded it from
-            this official release page.
+            Install: download the `WSwift_*_x64-setup.exe` asset (per-user NSIS
+            installer, no administrator needed) and run it. Verify it against
+            `SHA256SUMS.txt` if you like (Get-FileHash -Algorithm SHA256).
+            The installer is currently unsigned, so SmartScreen may warn on
+            first run — click "More info → Run anyway" only if you downloaded
+            it from this official release page.
           draft: false
           prerelease: false
           files: |

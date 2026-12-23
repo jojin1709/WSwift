@@ -40,6 +40,7 @@
 - **Parallel Environment Doctor** — Runs 11 prerequisite checks in parallel with 8s timeouts (Windows Swift, VS C++ Build Tools via `vswhere`, UTF-16LE `wsl --status`, WSL kernel USB check, WSL distros, Swift 6.4 in WSL, `usbmuxd`, `usbipd`, `xtool`, iOS SDK, and GitHub token in Windows Credential Manager).
 - **Guided 4-Step Setup Wizard** — Walks through Ubuntu-24.04 &amp; user setup, Swift 6.4 (`swiftly`), USBIPD iPhone passthrough, and `xtool` + manual `Xcode.xip` selection with live logs, elapsed timers, and upfront UAC explanations.
 - **Projects, Watcher &amp; Quick Editor** — Local SQLite (`rusqlite`) project registry, `xtool new` / `swift package init` templates, debounced `notify` file watcher (`project:file-changed`), and an offline lazy-loaded Monaco Swift editor (`Ctrl+S` save, dirty dot).
+- **Local iOS Builds (unsigned IPA)** — `xtool dev build --ipa` runs inside WSL from a structured run kind (no arbitrary argv), streams into the log drawer with a clickable **Problems** list (file:line:col → opens the editor at that line), and copies the IPA into `<project>/build/local/`. Installing on an iPhone is still pending, and an unsigned IPA needs **AltStore or Sideloadly** to get onto a phone.
 - **Cloud Mac Builds (GitHub Actions)** — Stores your PAT in Windows Credential Manager (`keyring`), links or creates a private repo, commits `.github/workflows/wswift-ios.yml` (`macos-latest` + `xtool dev build --ipa`), dispatches, polls every 5s with backoff, and safely extracts `unsigned-ios-ipa` into `&lt;project&gt;/build/`.
 - **Security by Default** — No shell string interpolation (`Command::new` + args arrays only), strict Tauri v2 capability permissions, strict CSP (no remote scripts), and no stored Apple ID passwords or 2FA codes.
 
@@ -49,7 +50,7 @@
 
 | Target | How It Works | Honest Limits |
 | --- | --- | --- |
-| **iOS (Local)** | `xtool` inside **WSL2** (SwiftPM apps only, no `.xcodeproj`) | Needs Swift toolchain in WSL, `usbmuxd`, `usbipd-win`, and a one-time manual `Xcode.xip` download from Apple. Free Apple ID builds expire after **7 days**. |
+| **iOS (Local)** | `xtool` inside **WSL2** (SwiftPM apps only, no `.xcodeproj`) — local unsigned builds **work today** (`xtool dev build --ipa`) | Needs Swift in WSL and a one-time manual `Xcode.xip` from Apple. **Installing on an iPhone is still pending**: it needs a device, Apple ID signing, `usbmuxd` and `usbipd-win`. Free Apple ID builds expire after **7 days**, and an unsigned IPA must be signed with **AltStore or Sideloadly** before it can be installed. |
 | **Windows (Local)** | Native Swift toolchain + VS C++ Build Tools | Plain Swift packages/console/Win32 only. **SwiftUI does not run natively on Windows.** |
 | **iOS (Cloud Mac)** | GitHub Actions `macos-latest` runner (`xtool dev build --ipa`) | Private repos use a **10x macOS minute multiplier**; public repos are free. Produces an **unsigned `.ipa`** unless signing secrets are configured. |
 
@@ -59,11 +60,11 @@
 
 **From the installer (Windows 10/11 64-bit):**
 
-1. Download [`WSwift_0.1.0_x64-setup.exe`](https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.1.0_x64-setup.exe) directly, or browse all versions on the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases). Optionally verify the download against the release's `SHA256SUMS.txt`:
+1. Download [`WSwift_0.2.0_x64-setup.exe`](https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.2.0_x64-setup.exe) directly, or browse all versions on the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases). Optionally verify the download against the release's `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\WSwift_0.1.0_x64-setup.exe -Algorithm SHA256
-   # compare the hash (lowercase) with the line for WSwift_0.1.0_x64-setup.exe in SHA256SUMS.txt
+   Get-FileHash .\WSwift_0.2.0_x64-setup.exe -Algorithm SHA256
+   # compare the hash (lowercase) with the line for WSwift_0.2.0_x64-setup.exe in SHA256SUMS.txt
    ```
 2. Run it — it installs per-user (no administrator needed), creates a Start Menu shortcut called **WSwift**, and installs the Microsoft Edge WebView2 runtime via Microsoft's bootstrapper if your PC doesn't already have it (needs internet on a clean machine).
 3. The installer is currently **unsigned** (no code-signing certificate yet), so Windows SmartScreen may say “Windows protected your PC” — click **More info → Run anyway** if you downloaded it from the official releases page.
@@ -112,7 +113,7 @@ The Setup Wizard downloads two tools inside WSL and executes them, so both are *
 | **Phase 1** | Async Rust process runner, `useRun` hook, xterm.js log drawer, Vitest tests | Done |
 | **Phase 2** | Environment Doctor (11 parallel checks, UTF-16LE decoding, unit tests) &amp; 4-step Setup Wizard | Done |
 | **Phase 3** | Projects manager, SQLite persistence, debounced file watcher &amp; lazy-loaded Monaco editor | Done |
-| **Phase 4** | Local build &amp; real iPhone install via `xtool` (blocked on `Xcode.xip` / device) | Planned |
+| **Phase 4** | Local unsigned iOS build via `xtool` in WSL (Done) · real iPhone install (needs device + Apple ID signing) | In progress |
 | **Phase 5** | Cloud Mac builds via GitHub Actions (PAT auth, workflow inject, poll, artifact unzip) | Done |
 | **Phase 6** | Command palette, Error Translator, toasts &amp; run history, Settings/Devices pages, security hardening (6c), release prep: NSIS installer, CI + release workflows (6d) | Done |
 

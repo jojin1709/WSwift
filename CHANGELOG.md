@@ -4,6 +4,53 @@ All notable changes to WSwift are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). WSwift is
 **open source (AGPL-3.0)** — see `LICENSE`.
 
+## [0.2.0] — 2026-12-23
+
+Local iOS builds now work end-to-end on Windows (no Mac), plus reliability and
+quality-of-life improvements.
+
+### Added
+
+- **Local iOS build in WSL** via xtool (`xtool dev build --ipa`) with a structured
+  `RunKind::XtoolBuild` (no free-form argv), a Doctor-gated “Build iOS app locally”
+  button on the Dashboard, Quick Actions, command palette and Build page, and the
+  resulting IPA copied into `<project>/build/local/` with an “Open folder” toast.
+- **Problems list**: Swift compiler diagnostics (`file:line:col: error: …`) parsed
+  from the build log below the terminal; clicking one opens the Quick editor at
+  that line (WSL `/mnt/c/...` paths converted back to Windows).
+- **Persisted run logs**: the last 2000 lines (redacted) of every run are stored in
+  the runs table and shown when reopening a past run; history is pruned to 30 days
+  or 200 runs.
+- **Editor crash recovery**: unsaved drafts autosave into the app data folder and
+  offer “Restore unsaved changes” when a file is reopened (cleared on save).
+- **Windows notifications** when a cloud or local build finishes while the window
+  is unfocused (Settings toggle, default on).
+- **SHA256SUMS.txt** generated and attached to every GitHub release.
+- **Run on Windows** button for plain Swift packages when Swift for Windows is
+  detected (otherwise an install-help link), using the existing
+  `SwiftBuild`/`SwiftRun` kinds.
+- **OneDrive pre-build warning** with a “Move project” helper: copies the project
+  to `C:\wswift-projects` (skipping `.build`/xtool output), updates the project
+  record, and leaves the old folder untouched.
+- Branded NSIS installer sidebar/header images and WSwift installer icon.
+- CI (`windows-latest`: build, tests, fmt, clippy, cargo audit) and a tag-driven
+  release workflow.
+
+### Fixed
+
+- **Doctor iOS SDK check** now recognizes a real installed Darwin SDK
+  (`xtool sdk status` / `swift sdk list`; the old `xtool sdk list` command never existed).
+- `cargo audit` clean tree (zip 9, rusqlite 0.41 with patched SQLite).
+- CI runs on Node 22 (jsdom/undici crashed on Node 20).
+
+### Known limits
+
+- Installing on a physical iPhone is still pending (needs a device, Xcode.xip,
+  and Apple ID signing).
+- Local and cloud builds produce **unsigned** IPAs; to put one on a phone you must
+  sign it with AltStore or Sideloadly (or configure signing secrets for cloud builds).
+- Free Apple ID builds expire after 7 days.
+
 ## [0.1.0] — 2026-12-23
 
 First public release: a Windows 10/11 desktop command center for writing
