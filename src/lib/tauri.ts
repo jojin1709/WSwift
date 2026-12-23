@@ -200,6 +200,13 @@ export interface CreateProjectRequest {
   template: ProjectKind;
 }
 
+export interface LocalBuildArtifact {
+  runId: string;
+  projectId: string | null;
+  outputDir: string;
+  files: string[];
+}
+
 export interface ProjectFileEvent {
   projectId: string;
   path: string;
@@ -302,6 +309,14 @@ export async function onRunExit(
   handler: (event: RunExitEvent) => void
 ): Promise<UnlistenFn> {
   return listen<RunExitEvent>("run:exit", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onLocalBuildArtifact(
+  handler: (event: LocalBuildArtifact) => void
+): Promise<UnlistenFn> {
+  return listen<LocalBuildArtifact>("local-build:artifact", (event) => {
     handler(event.payload);
   });
 }

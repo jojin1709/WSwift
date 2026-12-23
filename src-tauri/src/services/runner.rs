@@ -18,7 +18,8 @@ use crate::commands::wsl::{
     decode_wsl_output, resolve_usbipd_path, validate_busid, windows_to_wsl_path, WslState,
 };
 use crate::models::{
-    AppError, RunExitEvent, RunKind, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
+    AppError, LocalBuildArtifact, RunExitEvent, RunKind, RunLogEvent, StartRunRequest,
+    StartRunResponse, StreamKind,
 };
 use crate::services::db::{now_unix_secs, Database};
 
@@ -272,6 +273,59 @@ pub fn resolve_project_cwd(db: &Database, project_id: &str) -> Result<PathBuf, A
 /// Event names emitted to the frontend.
 pub const EVENT_RUN_LOG: &str = "run:log";
 pub const EVENT_RUN_EXIT: &str = "run:exit";
+/// Emitted after a successful local iOS build once the IPA has been
+/// copied into `<project>/build/local/`.
+pub const EVENT_LOCAL_BUILD_ARTIFACT: &str = "local-build:artifact";
+
+/// Copies xtool's `.ipa` output from `<project>/xtool/` into
+/// `<project>/build/local/` after a successful local iOS build.
+/// Returns the destination folder and the copied file paths.
+pub fn collect_xtool_artifacts(
+    project_root: &Path,
+) -> Result<(std::path::PathBuf, Vec<String>), AppError> {
+    let source = project_root.join("xtool");
+    let dest = project_root.join("build").join("local");
+    let entries = std::fs::read_dir(&source).map_err(|err| {
+        AppError::new(
+            "NO_LOCAL_ARTIFACT",
+            "xtool finished but its output folder (<project>\\xtool) was not found.",
+        )
+        .with_raw(err.to_string())
+    })?;
+
+    std::fs::create_dir_all(&dest).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not create <project>\\build\\local.")
+            .with_raw(err.to_string())
+    })?;
+
+    let mut copied = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_ipa = path
+            .extension()
+            .map(|ext| ext.eq_ignore_ascii_case("ipa"))
+            .unwrap_or(false);
+        if !path.is_file() || !is_ipa {
+            continue;
+        }
+        let target = dest.join(entry.file_name());
+        std::fs::copy(&path, &target).map_err(|err| {
+            AppError::new("WRITE_FAILED", "Could not copy the IPA into build\\local.")
+                .with_raw(err.to_string())
+        })?;
+        copied.push(crate::services::paths::clean_path_str(
+            &target.to_string_lossy(),
+        ));
+    }
+
+    if copied.is_empty() {
+        return Err(AppError::new(
+            "NO_LOCAL_ARTIFACT",
+            "xtool finished but no .ipa was found in <project>\\xtool.",
+        ));
+    }
+    Ok((dest, copied))
+}
 
 #[derive(Debug, Clone)]
 struct ActiveRun {
@@ -515,6 +569,15 @@ impl ProcessRunner {
         // record call is idempotent) so its log can be attached on exit
         // even for very short-lived runs.
         let history_project_id = request.project_id.clone().or(project_id_for_kind);
+        // For a local iOS build, remember the project root so the waiter can
+        // collect the produced IPA after a successful exit.
+        let artifact_ctx: Option<(PathBuf, Option<String>)> =
+            match (&request.kind, &resolved_project_root) {
+                (RunKind::XtoolBuild { .. }, Some(root)) => {
+                    Some((root.clone(), history_project_id.clone()))
+                }
+                _ => None,
+            };
         let _ = db.insert_run(
             &run_id,
             history_project_id.as_deref(),
@@ -614,10 +677,45 @@ impl ProcessRunner {
             let _ = app.emit(
                 EVENT_RUN_EXIT,
                 RunExitEvent {
-                    run_id: waiter_run_id,
+                    run_id: waiter_run_id.clone(),
                     code,
                 },
             );
+
+            // Local iOS build succeeded: copy the IPA into build\local and
+            // tell the UI (toast with "Open folder").
+            if let Some((root, project_id)) = artifact_ctx {
+                if code == Some(0) {
+                    match collect_xtool_artifacts(&root) {
+                        Ok((output_dir, files)) => {
+                            let _ = app.emit(
+                                EVENT_LOCAL_BUILD_ARTIFACT,
+                                LocalBuildArtifact {
+                                    run_id: waiter_run_id,
+                                    project_id,
+                                    output_dir: crate::services::paths::clean_path_str(
+                                        &output_dir.to_string_lossy(),
+                                    ),
+                                    files,
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            let _ = app.emit(
+                                EVENT_RUN_LOG,
+                                RunLogEvent {
+                                    run_id: waiter_run_id,
+                                    stream: StreamKind::Stderr,
+                                    lines: vec![format!(
+                                        "[WSwift] Could not collect the IPA: {}",
+                                        err.message
+                                    )],
+                                },
+                            );
+                        }
+                    }
+                }
+            }
         });
 
         Ok(StartRunResponse { run_id, label })
@@ -1086,6 +1184,36 @@ mod tests {
             lines.iter().map(|l| l.len()).sum::<usize>(),
             MAX_LINE_CHARS * 2 + 10
         );
+    }
+
+    #[test]
+    fn collects_xtool_ipa_into_build_local() {
+        let base = std::env::temp_dir().join(format!("wswift_ipa_{}", uuid::Uuid::new_v4()));
+        let xtool_dir = base.join("xtool");
+        std::fs::create_dir_all(&xtool_dir).unwrap();
+        std::fs::write(xtool_dir.join("HelloSwift.ipa"), b"ipa-bytes").unwrap();
+        std::fs::write(xtool_dir.join("notes.txt"), b"ignore me").unwrap();
+
+        let (dest, files) = super::collect_xtool_artifacts(&base).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("HelloSwift.ipa"), "{files:?}");
+        assert_eq!(
+            std::fs::read(dest.join("HelloSwift.ipa")).unwrap(),
+            b"ipa-bytes"
+        );
+        assert!(!dest.join("notes.txt").exists());
+
+        // No .ipa at all -> clear error, nothing silently succeeds.
+        std::fs::remove_file(xtool_dir.join("HelloSwift.ipa")).unwrap();
+        let err = super::collect_xtool_artifacts(&base).unwrap_err();
+        assert_eq!(err.code, "NO_LOCAL_ARTIFACT");
+
+        // Missing xtool folder -> clear error too.
+        std::fs::remove_dir_all(&xtool_dir).unwrap();
+        let err2 = super::collect_xtool_artifacts(&base).unwrap_err();
+        assert_eq!(err2.code, "NO_LOCAL_ARTIFACT");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

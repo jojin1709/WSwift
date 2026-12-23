@@ -48,6 +48,7 @@ import {
   listProjects,
   listRunHistory,
   listUsbipdDevices,
+  onLocalBuildArtifact,
   onProjectFileChanged,
   openExternalUrl,
   openInVsCode,
@@ -632,6 +633,36 @@ export function App() {
       );
     }
   }, []);
+
+  // Local iOS build finished: the backend copied the IPA to build\local.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    onLocalBuildArtifact((event) => {
+      if (!active) return;
+      pushToast({
+        kind: "success",
+        title: "iOS build finished",
+        message: `IPA copied to ${event.outputDir}.`,
+        actionLabel: "Open folder",
+        onAction: () => {
+          if (event.projectId) void handleOpenFolder(event.projectId);
+        },
+      });
+      void refreshRunHistory();
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [handleOpenFolder, pushToast, refreshRunHistory]);
 
   const handleSaveGithubToken = useCallback(async (token: string) => {
     const status = await saveGithubToken(token);

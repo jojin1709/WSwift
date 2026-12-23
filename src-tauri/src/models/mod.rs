@@ -156,6 +156,17 @@ pub struct RunHistoryEntry {
     pub log_text: Option<String>,
 }
 
+/// Event payload after a successful local iOS build: where the IPA was
+/// copied (`<project>/build/local/`) so the UI can toast "Open folder".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBuildArtifact {
+    pub run_id: String,
+    pub project_id: Option<String>,
+    pub output_dir: String,
+    pub files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordRunRequest {
