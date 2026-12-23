@@ -905,7 +905,11 @@ export function App() {
   }, []);
 
   const handleTestRun = useCallback(() => {
-    void handleRunCommand({ kind: "DevPing" });
+    // Dev-only diagnostic; eliminated from production bundles (and the
+    // Rust DevPing kind only exists in debug builds).
+    if (import.meta.env.DEV) {
+      void handleRunCommand({ kind: "DevPing" });
+    }
   }, [handleRunCommand]);
 
   useShortcuts({

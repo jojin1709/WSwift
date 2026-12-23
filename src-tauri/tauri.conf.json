@@ -30,13 +30,29 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "publisher": "JOJIN JOHN",
+    "category": "DeveloperTool",
+    "shortDescription": "Write Swift. Ship iOS & Windows apps. No Mac required.",
+    "longDescription": "WSwift is a Windows 10/11 desktop command center for writing Swift and building/shipping iOS and Windows apps without a Mac (Tauri v2 + Rust + React).",
+    "copyright": "Copyright (C) 2026 JOJIN JOHN",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
