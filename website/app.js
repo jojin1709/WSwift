@@ -20,20 +20,8 @@
     .from(".hero-sub", { y: 12, opacity: 0, duration: 0.55 }, "-=0.45")
     .from(".hero-cta > *", { y: 10, opacity: 0, duration: 0.5, stagger: 0.08 }, "-=0.35")
     .from(".hero-meta", { opacity: 0, duration: 0.4 }, "-=0.25")
-    .from(".app-window", { y: 26, scale: 0.97, opacity: 0, duration: 0.8 }, "-=0.35")
-    .from(".chip", { scale: 0.9, opacity: 0, duration: 0.4, stagger: 0.07 }, "-=0.55")
+    .from(".app-shot", { y: 26, scale: 0.97, opacity: 0, duration: 0.8 }, "-=0.35")
     .from(".hero-card", { y: 10, opacity: 0, duration: 0.45, stagger: 0.06 }, "-=0.4");
-
-  // Floating status chips: gentle idle motion.
-  gsap.utils.toArray(".chip").forEach((chip, index) => {
-    gsap.to(chip, {
-      y: index % 2 === 0 ? -5 : 5,
-      duration: 2.4 + index * 0.3,
-      yoyo: true,
-      repeat: -1,
-      ease: "sine.inOut",
-    });
-  });
 
   // Amber glow pulse on the primary CTA.
   gsap.to(".hero-cta .primary-button", {
@@ -61,7 +49,7 @@
   });
 
   // App window parallax while the hero is on screen.
-  gsap.to(".app-window", {
+  gsap.to(".app-shot", {
     y: -14,
     ease: "none",
     scrollTrigger: {

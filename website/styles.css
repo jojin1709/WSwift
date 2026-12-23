@@ -227,6 +227,31 @@ kbd {
   mask-image: radial-gradient(ellipse 60% 70% at 50% 100%, #000 30%, transparent 75%);
 }
 
+.app-shot {
+  position: relative;
+  margin: 0 auto;
+  width: min(860px, 96%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: #0f1218;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+  overflow: hidden;
+}
+
+.app-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.app-shot figcaption {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+
 .app-window {
   position: relative;
   margin: 0 auto;
