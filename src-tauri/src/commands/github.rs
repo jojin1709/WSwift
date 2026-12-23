@@ -1002,6 +1002,259 @@ pub async fn poll_cloud_run(
     })
 }
 
+/// Artifact download safety limits (security review M2).
+pub const MAX_ARTIFACT_COMPRESSED_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_ARTIFACT_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_ARTIFACT_ENTRIES: usize = 5000;
+/// The downloaded zip is always saved under this fixed name — the
+/// server-supplied artifact name is display-only, never a path component.
+pub const ARTIFACT_ZIP_NAME: &str = "wswift-artifact.zip";
+
+#[derive(Debug, Clone, Copy)]
+pub struct ExtractLimits {
+    pub max_entries: usize,
+    pub max_extracted_bytes: u64,
+}
+
+impl Default for ExtractLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: MAX_ARTIFACT_ENTRIES,
+            max_extracted_bytes: MAX_ARTIFACT_EXTRACTED_BYTES,
+        }
+    }
+}
+
+/// Only ever send the GitHub Bearer token to the API host itself; the
+/// artifact endpoint then redirects to signed storage, which is fetched
+/// *without* credentials (see `download_cloud_artifact`).
+pub fn validate_artifact_download_url(raw: &str) -> Result<reqwest::Url, AppError> {
+    let url = reqwest::Url::parse(raw).map_err(|err| {
+        AppError::new(
+            "DOWNLOAD_FAILED",
+            "GitHub returned an invalid artifact download URL.",
+        )
+        .with_raw(err.to_string())
+    })?;
+    if url.scheme() != "https" || url.host_str() != Some("api.github.com") {
+        return Err(AppError::new(
+            "UNSAFE_DOWNLOAD_URL",
+            "Refusing to download the artifact from an unexpected host.",
+        )
+        .with_raw(raw.to_string()));
+    }
+    Ok(url)
+}
+
+fn validate_artifact_redirect_url(url: &reqwest::Url) -> Result<(), AppError> {
+    if url.scheme() != "https" {
+        return Err(AppError::new(
+            "UNSAFE_DOWNLOAD_URL",
+            "Refusing to follow an artifact redirect to a non-HTTPS URL.",
+        ));
+    }
+    Ok(())
+}
+
+async fn read_body_capped(
+    mut resp: reqwest::Response,
+    max_bytes: u64,
+) -> Result<Vec<u8>, AppError> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes {
+            return Err(AppError::new(
+                "ARTIFACT_TOO_LARGE",
+                "The downloaded artifact is larger than WSwift allows (200 MB).",
+            )
+            .with_raw(format!("Content-Length {len} exceeds {max_bytes} bytes.")));
+        }
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|err| {
+        AppError::new("DOWNLOAD_FAILED", "Could not read artifact bytes.").with_raw(err.to_string())
+    })? {
+        if buf.len() as u64 + chunk.len() as u64 > max_bytes {
+            return Err(AppError::new(
+                "ARTIFACT_TOO_LARGE",
+                "The downloaded artifact is larger than WSwift allows (200 MB).",
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+/// Refuses extraction when any existing component of `target`'s parent
+/// chain (relative to `base`) is a symlink, or the target itself is one.
+fn ensure_no_symlink_in_path(base: &Path, target: &Path) -> Result<(), AppError> {
+    let unsafe_err = || {
+        AppError::new(
+            "UNSAFE_ARTIFACT",
+            "Refusing to extract an artifact through a symbolic link.",
+        )
+    };
+    let rel_parent = target
+        .parent()
+        .and_then(|parent| parent.strip_prefix(base).ok())
+        .ok_or_else(unsafe_err)?;
+    let mut current = base.to_path_buf();
+    for comp in rel_parent.components() {
+        current.push(comp.as_os_str());
+        if let Ok(meta) = std::fs::symlink_metadata(&current) {
+            if meta.file_type().is_symlink() {
+                return Err(unsafe_err());
+            }
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err(unsafe_err());
+        }
+    }
+    Ok(())
+}
+
+fn cleanup_partial_extraction(files: &[PathBuf], dirs: &[PathBuf]) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+    let mut sorted: Vec<&PathBuf> = dirs.iter().collect();
+    sorted.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in sorted {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// Extracts a downloaded artifact zip with entry-count/size caps, symlink
+/// refusal (entries and on-disk parents), Zip-Slip protection, and cleanup
+/// of every partial file on failure.
+pub fn extract_artifact_zip(
+    zip_bytes: &[u8],
+    out_dir: &Path,
+    limits: ExtractLimits,
+) -> Result<Vec<String>, AppError> {
+    let canonical_out = crate::services::paths::canonical_clean(out_dir).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not create <project>/build folder.")
+            .with_raw(err.to_string())
+    })?;
+
+    let mut created_files: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<Vec<String>, AppError> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|err| {
+            AppError::new("UNZIP_FAILED", "Downloaded artifact is not a valid zip.")
+                .with_raw(err.to_string())
+        })?;
+        if archive.len() > limits.max_entries {
+            return Err(AppError::new(
+                "ARTIFACT_TOO_LARGE",
+                format!(
+                    "Artifact has too many entries ({} > {}).",
+                    archive.len(),
+                    limits.max_entries
+                ),
+            ));
+        }
+
+        let mut extracted_files: Vec<String> = Vec::new();
+        let need_cleanup = |_: &[PathBuf], _: &[PathBuf]| {};
+
+        let mut extracted_total: u64 = 0;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|err| {
+                AppError::new("UNZIP_FAILED", "Could not read entry in artifact zip.")
+                    .with_raw(err.to_string())
+            })?;
+            let entry_name = entry.name().to_string();
+            // Refuse symlink entries outright (unix mode file-type bits).
+            let is_symlink_entry = entry
+                .unix_mode()
+                .map(|mode| mode & 0o170000 == 0o120000)
+                .unwrap_or(false);
+            if is_symlink_entry {
+                need_cleanup(&created_files, &created_dirs);
+                return Err(AppError::new(
+                    "UNSAFE_ARTIFACT",
+                    "Refusing to extract an artifact containing a symbolic link.",
+                )
+                .with_raw(entry_name));
+            }
+            let Some(target) = safe_zip_entry_path(&canonical_out, &entry_name) else {
+                need_cleanup(&created_files, &created_dirs);
+                return Err(AppError::new(
+                    "UNSAFE_ARTIFACT",
+                    "Artifact contains an entry with an unsafe path.",
+                )
+                .with_raw(entry_name));
+            };
+            if entry.is_dir() {
+                if let Err(err) = ensure_no_symlink_in_path(&canonical_out, &target) {
+                    need_cleanup(&created_files, &created_dirs);
+                    return Err(err);
+                }
+                std::fs::create_dir_all(&target).map_err(|err| {
+                    AppError::new("WRITE_FAILED", "Could not create folder inside artifact.")
+                        .with_raw(err.to_string())
+                })?;
+                created_dirs.push(target);
+                continue;
+            }
+            let entry_size = entry.size();
+            extracted_total += entry_size;
+            if extracted_total > limits.max_extracted_bytes {
+                need_cleanup(&created_files, &created_dirs);
+                return Err(AppError::new(
+                    "ARTIFACT_TOO_LARGE",
+                    "Extracted artifact would exceed the 1 GB safety limit.",
+                ));
+            }
+            if let Err(err) = ensure_no_symlink_in_path(&canonical_out, &target) {
+                need_cleanup(&created_files, &created_dirs);
+                return Err(err);
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|err| {
+                    AppError::new("WRITE_FAILED", "Could not create folder inside artifact.")
+                        .with_raw(err.to_string())
+                })?;
+                if parent != canonical_out.as_path() {
+                    created_dirs.push(parent.to_path_buf());
+                }
+            }
+            let mut buf = Vec::new();
+            entry
+                .by_ref()
+                .take(entry_size.saturating_add(1))
+                .read_to_end(&mut buf)
+                .map_err(|err| {
+                    AppError::new("UNZIP_FAILED", "Could not extract file from zip.")
+                        .with_raw(err.to_string())
+                })?;
+            if buf.len() as u64 > entry_size {
+                need_cleanup(&created_files, &created_dirs);
+                return Err(AppError::new(
+                    "ARTIFACT_TOO_LARGE",
+                    "Artifact entry expanded beyond its declared size.",
+                ));
+            }
+            std::fs::write(&target, &buf).map_err(|err| {
+                AppError::new("WRITE_FAILED", "Could not write extracted artifact file.")
+                    .with_raw(err.to_string())
+            })?;
+            created_files.push(target.clone());
+            extracted_files.push(crate::services::paths::clean_path_str(
+                &target.to_string_lossy(),
+            ));
+        }
+        Ok(extracted_files)
+    })();
+
+    if result.is_err() {
+        cleanup_partial_extraction(&created_files, &created_dirs);
+    }
+    result
+}
+
 #[tauri::command]
 pub async fn download_cloud_artifact(
     db: State<'_, Database>,
@@ -1055,8 +1308,19 @@ pub async fn download_cloud_artifact(
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::new("NO_ARTIFACTS", "Artifact download URL missing."))?;
 
-    let zip_resp = client
-        .get(download_url)
+    // The Bearer token goes only to api.github.com (validated above);
+    // GitHub then redirects to signed storage, fetched without credentials.
+    let validated_url = validate_artifact_download_url(download_url)?;
+    let no_redirect_client = Client::builder()
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|err| {
+            AppError::new("HTTP_CLIENT", "Could not initialize HTTP client.")
+                .with_raw(err.to_string())
+        })?;
+    let first_resp = no_redirect_client
+        .get(validated_url.clone())
         .header(USER_AGENT, "WSwift")
         .header(ACCEPT, "application/vnd.github+json")
         .header(AUTHORIZATION, format!("Bearer {token}"))
@@ -1067,9 +1331,47 @@ pub async fn download_cloud_artifact(
                 .with_raw(err.to_string())
         })?;
 
-    let zip_bytes = zip_resp.bytes().await.map_err(|err| {
-        AppError::new("DOWNLOAD_FAILED", "Could not read artifact bytes.").with_raw(err.to_string())
-    })?;
+    let first_status = first_resp.status();
+    let zip_bytes = if first_status.is_redirection() {
+        let location = first_resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| {
+                AppError::new(
+                    "DOWNLOAD_FAILED",
+                    "Artifact redirect is missing its location.",
+                )
+            })?
+            .to_string();
+        let redirect_url = validated_url.join(&location).map_err(|err| {
+            AppError::new("DOWNLOAD_FAILED", "Artifact redirect URL is invalid.")
+                .with_raw(err.to_string())
+        })?;
+        validate_artifact_redirect_url(&redirect_url)?;
+        // No Authorization header on the redirect target.
+        let zip_resp = client
+            .get(redirect_url)
+            .header(USER_AGENT, "WSwift")
+            .header(ACCEPT, "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|err| {
+                AppError::new("DOWNLOAD_FAILED", "Could not download artifact zip.")
+                    .with_raw(err.to_string())
+            })?;
+        if !zip_resp.status().is_success() {
+            let status = zip_resp.status();
+            let body = zip_resp.text().await.unwrap_or_default();
+            return Err(map_github_status_error(status, &body));
+        }
+        read_body_capped(zip_resp, MAX_ARTIFACT_COMPRESSED_BYTES).await?
+    } else if first_status.is_success() {
+        read_body_capped(first_resp, MAX_ARTIFACT_COMPRESSED_BYTES).await?
+    } else {
+        let body = first_resp.text().await.unwrap_or_default();
+        return Err(map_github_status_error(first_status, &body));
+    };
 
     let out_dir = PathBuf::from(&project.path).join("build");
     std::fs::create_dir_all(&out_dir).map_err(|err| {
@@ -1077,45 +1379,21 @@ pub async fn download_cloud_artifact(
             .with_raw(err.to_string())
     })?;
 
-    let zip_path = out_dir.join(format!("{artifact_name}.zip"));
+    // Fixed on-disk name: the server-supplied artifact name is display-only.
+    let zip_path = out_dir.join(ARTIFACT_ZIP_NAME);
     std::fs::write(&zip_path, &zip_bytes).map_err(|err| {
         AppError::new("WRITE_FAILED", "Could not save artifact zip.").with_raw(err.to_string())
     })?;
 
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|err| {
-        AppError::new("UNZIP_FAILED", "Downloaded artifact is not a valid zip.")
-            .with_raw(err.to_string())
-    })?;
-
-    let mut extracted_files = Vec::new();
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|err| {
-            AppError::new("UNZIP_FAILED", "Could not read entry in artifact zip.")
-                .with_raw(err.to_string())
-        })?;
-        let Some(target) = safe_zip_entry_path(&out_dir, entry.name()) else {
-            continue;
-        };
-        if entry.is_dir() {
-            let _ = std::fs::create_dir_all(&target);
-            continue;
+    let extracted_files = match extract_artifact_zip(&zip_bytes, &out_dir, ExtractLimits::default())
+    {
+        Ok(files) => files,
+        Err(err) => {
+            // Clean up the saved zip too when extraction fails.
+            let _ = std::fs::remove_file(&zip_path);
+            return Err(err);
         }
-        if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|err| {
-            AppError::new("UNZIP_FAILED", "Could not extract file from zip.")
-                .with_raw(err.to_string())
-        })?;
-        std::fs::write(&target, buf).map_err(|err| {
-            AppError::new("WRITE_FAILED", "Could not write extracted artifact file.")
-                .with_raw(err.to_string())
-        })?;
-        extracted_files.push(crate::services::paths::clean_path_str(
-            &target.to_string_lossy(),
-        ));
-    }
+    };
 
     Ok(CloudArtifactResult {
         artifact_name,
@@ -1253,6 +1531,161 @@ mod tests {
         assert_eq!(parse_ls_remote_ref("", "refs/heads/main"), None);
         // No partial-ref matches.
         assert_eq!(parse_ls_remote_ref(out, "refs/heads/mai"), None);
+    }
+
+    fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        make_zip_with_symlink(entries, None)
+    }
+
+    fn make_zip_with_symlink(entries: &[(&str, &[u8])], symlink: Option<&str>) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        if let Some(link_name) = symlink {
+            let link_options = zip::write::SimpleFileOptions::default().unix_permissions(0o120777);
+            writer.start_file(link_name, link_options).unwrap();
+            writer.write_all(b"/etc/passwd").unwrap();
+        }
+        let mut bytes = writer.finish().unwrap().into_inner();
+        if let Some(link_name) = symlink {
+            // zip-rs masks unix_permissions to rwx bits when writing, so
+            // patch the central-directory external attributes directly to
+            // craft a real S_IFLNK entry (external attrs at offset 38 in
+            // each PK\x01\x02 record; filename length at offset 28).
+            let mut i = 0;
+            while i + 46 <= bytes.len() {
+                if &bytes[i..i + 4] == b"PK\x01\x02" {
+                    let name_len = u16::from_le_bytes([bytes[i + 28], bytes[i + 29]]) as usize;
+                    let name_start = i + 46;
+                    if name_start + name_len <= bytes.len()
+                        && &bytes[name_start..name_start + name_len] == link_name.as_bytes()
+                    {
+                        let mode: u32 = 0o120777 << 16;
+                        bytes[i + 38..i + 42].copy_from_slice(&mode.to_le_bytes());
+                    }
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        bytes
+    }
+
+    fn temp_out_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("wswift_extract_{tag}_{}", uuid::Uuid::new_v4()))
+            .join("out");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn artifact_download_url_must_be_https_api_github() {
+        assert!(validate_artifact_download_url(
+            "https://api.github.com/repos/o/r/actions/artifacts/1/zip"
+        )
+        .is_ok());
+        assert!(validate_artifact_download_url("http://api.github.com/x").is_err());
+        assert!(validate_artifact_download_url("https://evil.example/x").is_err());
+        assert!(validate_artifact_download_url("https://api.github.com@evil.example/x").is_err());
+        assert!(validate_artifact_download_url("not a url").is_err());
+    }
+
+    #[test]
+    fn artifact_zip_uses_fixed_name() {
+        assert_eq!(ARTIFACT_ZIP_NAME, "wswift-artifact.zip");
+        assert!(!ARTIFACT_ZIP_NAME.contains(".."));
+        assert!(!ARTIFACT_ZIP_NAME.contains('/'));
+    }
+
+    #[test]
+    fn extract_zip_happy_path() {
+        let out = temp_out_dir("ok");
+        let zip = make_zip(&[("app.ipa", b"ipa-bytes"), ("sub/readme.txt", b"hi")]);
+        let files = extract_artifact_zip(&zip, &out, ExtractLimits::default()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(std::fs::read(out.join("app.ipa")).unwrap(), b"ipa-bytes");
+        assert_eq!(std::fs::read(out.join("sub/readme.txt")).unwrap(), b"hi");
+        let _ = std::fs::remove_dir_all(out.parent().unwrap());
+    }
+
+    #[test]
+    fn extract_zip_slip_entry_fails_and_cleans_partial_files() {
+        let out = temp_out_dir("slip");
+        let zip = make_zip(&[("good.txt", b"good"), ("../evil.txt", b"evil")]);
+        let err = extract_artifact_zip(&zip, &out, ExtractLimits::default()).unwrap_err();
+        assert_eq!(err.code, "UNSAFE_ARTIFACT");
+        assert!(
+            !out.join("good.txt").exists(),
+            "partial extraction must be cleaned up"
+        );
+        assert!(!out.parent().unwrap().join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(out.parent().unwrap());
+    }
+
+    #[test]
+    fn extract_zip_refuses_symlink_entries() {
+        let out = temp_out_dir("symlink-entry");
+        let zip = make_zip_with_symlink(&[("good.txt", b"good")], Some("link"));
+        let err = extract_artifact_zip(&zip, &out, ExtractLimits::default()).unwrap_err();
+        assert_eq!(err.code, "UNSAFE_ARTIFACT");
+        assert!(
+            !out.join("good.txt").exists(),
+            "partial extraction must be cleaned up"
+        );
+        let _ = std::fs::remove_dir_all(out.parent().unwrap());
+    }
+
+    #[test]
+    fn extract_zip_enforces_entry_and_size_limits() {
+        let out = temp_out_dir("limits-entries");
+        let zip = make_zip(&[("a.txt", b"a"), ("b.txt", b"b"), ("c.txt", b"c")]);
+        let limits = ExtractLimits {
+            max_entries: 2,
+            max_extracted_bytes: 1024,
+        };
+        let err = extract_artifact_zip(&zip, &out, limits).unwrap_err();
+        assert_eq!(err.code, "ARTIFACT_TOO_LARGE");
+        let _ = std::fs::remove_dir_all(out.parent().unwrap());
+
+        let out2 = temp_out_dir("limits-size");
+        let zip2 = make_zip(&[("big.bin", b"0123456789abcdef")]);
+        let limits2 = ExtractLimits {
+            max_entries: 10,
+            max_extracted_bytes: 8,
+        };
+        let err2 = extract_artifact_zip(&zip2, &out2, limits2).unwrap_err();
+        assert_eq!(err2.code, "ARTIFACT_TOO_LARGE");
+        assert!(!out2.join("big.bin").exists());
+        let _ = std::fs::remove_dir_all(out2.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn extract_zip_refuses_writing_through_symlinked_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "wswift_extract_symlink_parent_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let outside = base.join("outside");
+        let out = base.join("out");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        // Creating a symlink may be denied without Developer Mode; skip then.
+        if std::os::windows::fs::symlink_dir(&outside, out.join("link")).is_err() {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let zip = make_zip(&[("link/pwned.txt", b"pwned")]);
+        let err = extract_artifact_zip(&zip, &out, ExtractLimits::default()).unwrap_err();
+        assert_eq!(err.code, "UNSAFE_ARTIFACT");
+        assert!(!outside.join("pwned.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
