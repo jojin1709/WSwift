@@ -21,12 +21,12 @@ jobs:
       contents: write
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Node.js (latest LTS)
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: lts/*
           cache: npm
 
       - name: Set up Rust (stable MSVC)
@@ -55,7 +55,7 @@ jobs:
           Write-Output "SHA256SUMS.txt: $hash  $($installer.Name)"
 
       - name: Publish GitHub Release with installer asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}

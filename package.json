@@ -6,6 +6,9 @@
   "description": "Windows desktop command center for writing Swift and building/shipping iOS and Windows apps without a Mac.",
   "author": "JOJIN JOHN",
   "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
