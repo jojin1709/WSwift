@@ -2,11 +2,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Editor, { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
-import { Save, FileCode2, Loader2, RefreshCw } from "lucide-react";
+import {
+  Save,
+  FileCode2,
+  Loader2,
+  RefreshCw,
+  Plus,
+  Pencil,
+  Trash2,
+  Check,
+  X,
+} from "lucide-react";
 import {
   clearEditorDraft,
+  createProjectFile,
+  deleteProjectFile,
   isAppError,
   listProjectFiles,
+  renameProjectFile,
   loadEditorDraft,
   readProjectFile,
   saveEditorDraft,
@@ -53,6 +66,11 @@ export function QuickEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftRestoreContent, setDraftRestoreContent] = useState<string | null>(null);
+  const [newFileName, setNewFileName] = useState("");
+  const [fileOpBusy, setFileOpBusy] = useState(false);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const pendingRevealLineRef = useRef<number | null>(null);
 
@@ -174,6 +192,64 @@ export function QuickEditor({
     editor.focus();
   }, [content, selectedFile]);
 
+  // File operations (create / rename / delete) inside the active project.
+  const handleCreateFile = async () => {
+    if (!project || !selectedFile || !newFileName.trim()) return;
+    const parent = selectedFile.path.replace(/[\\/][^\\/]+$/, "");
+    setFileOpBusy(true);
+    setError(null);
+    try {
+      const created = await createProjectFile(
+        project.id,
+        `${parent}\\${newFileName.trim()}`
+      );
+      setNewFileName("");
+      await refreshFiles();
+      await handleOpenFile(created);
+    } catch (err) {
+      setError(isAppError(err) ? err.message : "Could not create the file.");
+    } finally {
+      setFileOpBusy(false);
+    }
+  };
+
+  const handleRenameFile = async (entry: ProjectFileEntry) => {
+    if (!project || !renameValue.trim()) return;
+    setFileOpBusy(true);
+    setError(null);
+    try {
+      const renamed = await renameProjectFile(project.id, entry.path, renameValue.trim());
+      setRenamingPath(null);
+      await refreshFiles();
+      if (selectedFile?.path === entry.path) await handleOpenFile(renamed);
+    } catch (err) {
+      setError(isAppError(err) ? err.message : "Could not rename the file.");
+    } finally {
+      setFileOpBusy(false);
+    }
+  };
+
+  const handleDeleteFile = async (entry: ProjectFileEntry) => {
+    if (!project) return;
+    setFileOpBusy(true);
+    setError(null);
+    try {
+      await deleteProjectFile(project.id, entry.path);
+      setConfirmDeletePath(null);
+      if (selectedFile?.path === entry.path) {
+        setSelectedFile(null);
+        setContent("");
+        setSavedContent("");
+        setDraftRestoreContent(null);
+      }
+      await refreshFiles();
+    } catch (err) {
+      setError(isAppError(err) ? err.message : "Could not delete the file.");
+    } finally {
+      setFileOpBusy(false);
+    }
+  };
+
   // Crash safety: autosave a dirty draft to the app-data drafts folder
   // (never into the project) a few seconds after the last edit.
   useEffect(() => {
@@ -227,24 +303,109 @@ export function QuickEditor({
           </button>
         </div>
 
+        <div className="flex items-center gap-1 border-b border-[var(--color-border)] px-2 py-1.5">
+          <input
+            type="text"
+            value={newFileName}
+            onChange={(e) => setNewFileName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleCreateFile();
+            }}
+            placeholder="New file name…"
+            aria-label="New file name"
+            className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-text)]"
+          />
+          <button
+            type="button"
+            disabled={!newFileName.trim() || fileOpBusy || !selectedFile}
+            onClick={() => void handleCreateFile()}
+            aria-label="Create file"
+            title={selectedFile ? "Create next to the selected file" : "Select a file first"}
+            className="rounded p-1 text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-40"
+          >
+            <Plus className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+
         <div className="flex-1 overflow-y-auto p-1.5">
           {files.map((file) => {
             const active = selectedFile?.path === file.path;
             return (
-              <button
-                key={file.path}
-                type="button"
-                onClick={() => void handleOpenFile(file)}
-                title={file.relativePath}
-                className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left font-mono text-[11px] ${
-                  active
-                    ? "bg-[var(--color-amber)]/15 text-[var(--color-amber)]"
-                    : "text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-                }`}
-              >
-                <FileCode2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">{file.relativePath}</span>
-              </button>
+              <div key={file.path} className="group flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenFile(file)}
+                  title={file.relativePath}
+                  className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left font-mono text-[11px] ${
+                    active
+                      ? "bg-[var(--color-amber)]/15 text-[var(--color-amber)]"
+                      : "text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+                  }`}
+                >
+                  <FileCode2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{file.relativePath}</span>
+                </button>
+                {renamingPath === file.path ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleRenameFile(file);
+                      if (e.key === "Escape") setRenamingPath(null);
+                    }}
+                    aria-label={`Rename ${file.name}`}
+                    className="w-24 rounded border border-[var(--color-amber)]/50 bg-[var(--color-bg)] px-1 py-0.5 font-mono text-[10px] text-[var(--color-text)]"
+                  />
+                ) : confirmDeletePath === file.path ? (
+                  <span className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={fileOpBusy}
+                      onClick={() => void handleDeleteFile(file)}
+                      aria-label={`Confirm delete ${file.name}`}
+                      className="rounded p-1 text-[var(--color-error)] hover:bg-[var(--color-error)]/15"
+                    >
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePath(null)}
+                      aria-label="Cancel delete"
+                      className="rounded p-1 text-[var(--color-muted)] hover:bg-white/10"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingPath(file.path);
+                        setRenameValue(file.name);
+                        setConfirmDeletePath(null);
+                      }}
+                      aria-label={`Rename ${file.name}`}
+                      className="rounded p-1 text-[var(--color-muted)] hover:bg-white/10 hover:text-[var(--color-text)]"
+                    >
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeletePath(file.path);
+                        setRenamingPath(null);
+                      }}
+                      aria-label={`Delete ${file.name}`}
+                      className="rounded p-1 text-[var(--color-muted)] hover:bg-[var(--color-error)]/15 hover:text-[var(--color-error)]"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                )}
+              </div>
             );
           })}
         </div>

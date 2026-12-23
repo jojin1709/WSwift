@@ -381,6 +381,139 @@ pub async fn create_project(
 /// Copies a project out of OneDrive into `dest_parent` (default
 /// `C:\wswift-projects`), updates its record, re-points the watcher, and
 /// leaves the old folder untouched.
+/// Validates a single file name (no separators, no traversal, non-empty).
+pub fn validate_file_name(name: &str) -> Result<String, AppError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 255
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.chars().any(|c| {
+            c == '\0'
+                || c == ':'
+                || c == '*'
+                || c == '?'
+                || c == '"'
+                || c == '<'
+                || c == '>'
+                || c == '|'
+        })
+    {
+        return Err(AppError::new(
+            "INVALID_FILE_NAME",
+            "Enter a plain file name (no folders, no characters like : * ? \" < > |).",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn project_file_entry(path: &Path) -> ProjectFileEntry {
+    ProjectFileEntry {
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        relative_path: String::new(),
+        path: clean_path_str(&path.to_string_lossy()),
+    }
+}
+
+/// Creates an empty file inside `project_root` (parent must be inside).
+pub fn create_file_inside(project_root: &Path, path: &Path) -> Result<ProjectFileEntry, AppError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::new("INVALID_PATH", "Choose where the new file should go."))?;
+    let valid_parent = validate_path_inside_project(project_root, parent)?;
+    let name = validate_file_name(
+        &path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    )?;
+    let target = valid_parent.join(&name);
+    if target.exists() {
+        return Err(AppError::new(
+            "ALREADY_EXISTS",
+            format!("'{name}' already exists in that folder."),
+        ));
+    }
+    std::fs::write(&target, "").map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not create the file.").with_raw(err.to_string())
+    })?;
+    Ok(project_file_entry(&target))
+}
+
+/// Renames a file inside `project_root` (same folder, new plain name).
+pub fn rename_file_inside(
+    project_root: &Path,
+    path: &Path,
+    new_name: &str,
+) -> Result<ProjectFileEntry, AppError> {
+    let valid = validate_path_inside_project(project_root, path)?;
+    let name = validate_file_name(new_name)?;
+    let parent = valid
+        .parent()
+        .ok_or_else(|| AppError::new("INVALID_PATH", "That file has no parent folder."))?;
+    let target = parent.join(&name);
+    if target.exists() {
+        return Err(AppError::new(
+            "ALREADY_EXISTS",
+            format!("'{name}' already exists in that folder."),
+        ));
+    }
+    std::fs::rename(&valid, &target).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not rename the file.").with_raw(err.to_string())
+    })?;
+    Ok(project_file_entry(&target))
+}
+
+/// Deletes a file inside `project_root` (folders are refused).
+pub fn delete_file_inside(project_root: &Path, path: &Path) -> Result<(), AppError> {
+    let valid = validate_path_inside_project(project_root, path)?;
+    if !valid.is_file() {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "Only files can be deleted here (folders are left alone).",
+        ));
+    }
+    std::fs::remove_file(&valid).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not delete the file.").with_raw(err.to_string())
+    })
+}
+
+#[tauri::command]
+pub fn create_project_file(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<ProjectFileEntry, AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    create_file_inside(Path::new(&project.path), Path::new(path.trim()))
+}
+
+#[tauri::command]
+pub fn rename_project_file(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+    new_name: String,
+) -> Result<ProjectFileEntry, AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    rename_file_inside(Path::new(&project.path), Path::new(&path), &new_name)
+}
+
+#[tauri::command]
+pub fn delete_project_file(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    delete_file_inside(Path::new(&project.path), Path::new(&path))
+}
+
 #[tauri::command]
 pub fn move_project(
     app: AppHandle,
@@ -904,6 +1037,61 @@ mod tests {
         // Destination inside the source is rejected.
         let err2 = relocate_project(&db, &project, &onedrive.join("inside")).unwrap_err();
         assert_eq!(err2.code, "INVALID_PATH");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_file_names_strictly() {
+        assert_eq!(validate_file_name("Main.swift").unwrap(), "Main.swift");
+        assert_eq!(validate_file_name(" a-b_c.txt ").unwrap(), "a-b_c.txt");
+        for bad in [
+            "",
+            "..",
+            ".",
+            "a/b.swift",
+            r"a\b.swift",
+            "a:b",
+            "a*b",
+            "x?.swift",
+            "a\0b",
+        ] {
+            assert!(validate_file_name(bad).is_err(), "{bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn file_ops_stay_inside_the_project_root() {
+        let base = std::env::temp_dir().join(format!("wswift_fileops_{}", Uuid::new_v4()));
+        let proj = base.join("proj");
+        let sub = proj.join("Sources").join("App");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("Main.swift"), "print(1)").unwrap();
+        std::fs::write(base.join("outside.swift"), "secret").unwrap();
+
+        // The outside file can never be renamed or deleted via the app path.
+        let err = rename_file_inside(&proj, &proj.join("..").join("outside.swift"), "evil.swift")
+            .unwrap_err();
+        assert_eq!(err.code, "PATH_OUTSIDE_PROJECT");
+
+        // Create inside works; duplicates are refused.
+        let created = create_file_inside(&proj, &sub.join("New.swift")).unwrap();
+        assert!(created.path.ends_with("New.swift"));
+        assert!(sub.join("New.swift").is_file());
+        let dup = create_file_inside(&proj, &sub.join("New.swift")).unwrap_err();
+        assert_eq!(dup.code, "ALREADY_EXISTS");
+
+        // Rename inside works and the old name is gone.
+        let renamed = rename_file_inside(&proj, &sub.join("Main.swift"), "App.swift").unwrap();
+        assert!(renamed.path.ends_with("App.swift"));
+        assert!(!sub.join("Main.swift").exists());
+        assert!(sub.join("App.swift").is_file());
+
+        // Delete inside works; folders are refused.
+        delete_file_inside(&proj, &sub.join("App.swift")).unwrap();
+        assert!(!sub.join("App.swift").exists());
+        let dir_err = delete_file_inside(&proj, &sub).unwrap_err();
+        assert_eq!(dir_err.code, "INVALID_PATH");
 
         let _ = std::fs::remove_dir_all(&base);
     }

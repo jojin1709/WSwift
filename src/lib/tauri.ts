@@ -494,6 +494,28 @@ export async function writeProjectFile(
   return invoke<void>("write_project_file", { projectId, path, content });
 }
 
+export async function createProjectFile(
+  projectId: string,
+  path: string
+): Promise<ProjectFileEntry> {
+  return invoke<ProjectFileEntry>("create_project_file", { projectId, path });
+}
+
+export async function renameProjectFile(
+  projectId: string,
+  path: string,
+  newName: string
+): Promise<ProjectFileEntry> {
+  return invoke<ProjectFileEntry>("rename_project_file", { projectId, path, newName });
+}
+
+export async function deleteProjectFile(
+  projectId: string,
+  path: string
+): Promise<void> {
+  return invoke<void>("delete_project_file", { projectId, path });
+}
+
 export async function saveEditorDraft(
   projectId: string,
   path: string,
