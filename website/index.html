@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WSwift — Write Swift. Ship iOS apps. No Mac required.</title>
+    <meta
+      name="description"
+      content="WSwift is a Windows 10/11 desktop command center for writing Swift and building/shipping iOS and Windows apps without a Mac. Built with Tauri v2, Rust and WSL2."
+    />
+    <link rel="icon" type="image/png" href="assets/logo.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#top">
+        <img src="assets/logo.png" alt="" class="brand-logo" width="26" height="26" />
+        <span class="brand-name">WSwift</span>
+        <span class="version-pill">v0.3.0</span>
+      </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#reality-checks">Reality Checks</a>
+        <a href="#cloud-mac">Cloud Mac</a>
+        <a href="#security">Security</a>
+        <a href="#docs">Docs</a>
+      </nav>
+      <div class="topbar-actions">
+        <a
+          class="ghost-button"
+          href="https://github.com/jojin1709/WSwift"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+          </svg>
+          <span>Star</span>
+        </a>
+        <a
+          class="primary-button"
+          href="https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.3.0_x64-setup.exe"
+        >
+          Download for Windows
+        </a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <h1>
+          Write Swift. Ship iOS apps.<br />
+          <span class="amber">No Mac required.</span>
+        </h1>
+        <p class="hero-sub">
+          A Windows 10/11 desktop command center built with Tauri v2, Rust &amp; WSL2.
+          Code natively in Windows, build local iOS packages via xtool, and preview
+          live on Cloud Mac.
+        </p>
+        <div class="hero-cta">
+          <a
+            class="primary-button large"
+            href="https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.3.0_x64-setup.exe"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            Download for Windows (v0.3.0)
+          </a>
+          <a class="secondary-button large" href="#docs">Watch Demo / Docs</a>
+        </div>
+        <p class="hero-meta">
+          Windows 10/11 64-bit · Free &amp; Open Source (AGPL-3.0) · Verified SHA-256
+        </p>
+
+        <div class="product-visual">
+          <div class="chip chip-1">WSL2 Enabled</div>
+          <div class="chip chip-2">xtool 1.26.0</div>
+          <div class="chip chip-3">GitHub Actions<br />Cloud Mac</div>
+          <div class="chip chip-4 gold">Parallel Doctor ✓ 11/11</div>
+
+          <div class="app-window" role="img" aria-label="WSwift app window mockup">
+            <div class="window-titlebar">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="window-title">WSwift</span>
+              <span class="window-search">Search commands… Ctrl+K</span>
+            </div>
+            <div class="window-body">
+              <div class="window-rail">
+                <span class="rail-item active"></span>
+                <span class="rail-item"></span>
+                <span class="rail-item"></span>
+                <span class="rail-item"></span>
+                <span class="rail-item"></span>
+              </div>
+              <div class="window-main">
+                <div class="mock-heading">Environment Doctor <span class="mock-badge">11/11 ready</span></div>
+                <div class="mock-progress"><span></span></div>
+                <div class="mock-code">
+                  <div><span class="ln">1</span><span class="kw">import</span> SwiftUI</div>
+                  <div><span class="ln">2</span></div>
+                  <div><span class="ln">3</span><span class="kw">struct</span> <span class="type">ContentView</span>: <span class="type">View</span> {</div>
+                  <div><span class="ln">4</span>  <span class="kw">var</span> body: <span class="kw">some</span> <span class="type">View</span> {</div>
+                  <div><span class="ln">5</span>    <span class="type">VStack</span> {</div>
+                  <div><span class="ln">6</span>      <span class="type">Image</span>(systemName: <span class="str">"globe"</span>)</div>
+                  <div><span class="ln">7</span>      <span class="type">Text</span>(<span class="str">"Hello, world!"</span>)</div>
+                  <div><span class="ln">8</span>    }</div>
+                  <div><span class="ln">9</span>  }</div>
+                  <div><span class="ln">10</span>}</div>
+                </div>
+                <div class="mock-log">
+                  <div class="mock-log-line ok">✓ Build complete! (23.06 secs)</div>
+                  <div class="mock-log-line">Wrote to xtool/HelloSwift.ipa</div>
+                </div>
+              </div>
+              <div class="window-phone">
+                <div class="phone-screen">
+                  <div class="phone-globe">🌐</div>
+                  <div class="phone-text">Hello, world!</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="floor-grid" aria-hidden="true"></div>
+          <div class="sparkle" aria-hidden="true">✦</div>
+        </div>
+
+        <div class="hero-cards">
+          <div class="hero-card"><span class="hero-card-icon">▣</span> Local iOS Builds</div>
+          <div class="hero-card"><span class="hero-card-icon">◈</span> Environment Doctor</div>
+          <div class="hero-card"><span class="hero-card-icon">≡</span> 11 Parallel Health Checks</div>
+          <div class="hero-card"><span class="hero-card-icon">▤</span> Zero Mac Hardware Required</div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <h2>Features</h2>
+        <p class="section-sub">Everything works from one Windows desktop app.</p>
+        <div class="grid">
+          <article class="card">
+            <h3>Local iOS builds</h3>
+            <p><code>xtool dev build --ipa</code> inside WSL2, streamed into the log drawer with a clickable Problems list (file:line → editor). The IPA lands in <code>&lt;project&gt;\build\local\</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Cloud Mac builds</h3>
+            <p>GitHub Actions <code>macos-latest</code> builds an unsigned IPA. Your token lives only in Windows Credential Manager; artifacts download into <code>build\</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Cloud Preview</h3>
+            <p>Simulator screenshot + short video from a macOS runner, shown in-app on the Preview page. Last 5 previews kept per project.</p>
+          </article>
+          <article class="card">
+            <h3>Environment Doctor</h3>
+            <p>11 parallel checks (WSL, Swift, xtool, USBIPD, usbmuxd, iOS SDK, GitHub token…) with plain-English fixes and a 4-step Setup Wizard.</p>
+          </article>
+          <article class="card">
+            <h3>Projects &amp; Quick Editor</h3>
+            <p>SQLite project registry, file watcher, offline Monaco Swift editor with crash-safe draft recovery.</p>
+          </article>
+          <article class="card">
+            <h3>Structured runs only</h3>
+            <p>The frontend sends run <em>kinds</em>, never raw commands. Rust builds argv, validates every parameter, and keeps project work inside registered folders.</p>
+          </article>
+          <article class="card">
+            <h3>Fix-it error translator</h3>
+            <p>Every failure becomes plain English with numbered steps, “Show raw”, and “Copy for AI help”.</p>
+          </article>
+          <article class="card">
+            <h3>Command palette &amp; history</h3>
+            <p><kbd>Ctrl</kbd>+<kbd>K</kbd> for everything, persisted run history with filters, Windows notifications when builds finish unfocused.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="reality-checks" class="section">
+        <h2>Reality Checks</h2>
+        <p class="section-sub">Honest limits, not marketing.</p>
+        <ul class="checks">
+          <li><strong>Local iOS builds work</strong> (unsigned IPA). <strong>Installing on an iPhone is still pending</strong> — it needs a device, Xcode.xip, and Apple ID signing.</li>
+          <li>Free Apple ID builds expire after <strong>7 days</strong>; use a secondary Apple ID.</li>
+          <li>Unsigned IPAs need <strong>AltStore or Sideloadly</strong> to install on a phone.</li>
+          <li>Cloud builds produce an <strong>unsigned IPA</strong> unless repo signing secrets are configured; private repos use a 10× macOS minute multiplier.</li>
+          <li>Cloud Preview is a <strong>screenshot and video, not interactive</strong>: ~3 minutes, macOS runner minutes (10× private).</li>
+          <li><strong>SwiftUI does not run natively on Windows</strong> — “Run on Windows” is plain Swift packages/console/Win32 only.</li>
+          <li><strong>Windows 10/11 (64-bit) only.</strong> The installer is currently unsigned (SmartScreen may warn).</li>
+        </ul>
+      </section>
+
+      <section id="cloud-mac" class="section">
+        <h2>Cloud Mac</h2>
+        <p class="section-sub">
+          No Mac? GitHub Actions runs the macOS job for you.
+        </p>
+        <div class="grid two">
+          <article class="card">
+            <h3>Build</h3>
+            <p>WSwift injects <code>wswift-ios.yml</code>, dispatches it, polls every 5–15s, and extracts the <code>unsigned-ios-ipa</code> artifact into <code>&lt;project&gt;\build\</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Preview</h3>
+            <p>Boots an iPhone Simulator, launches your app, and records a screenshot + 10s video (<code>simulator-preview</code> artifact) into <code>build\preview\</code>.</p>
+          </article>
+        </div>
+        <p class="cost-note">Private repos: 10× macOS minute multiplier (a 3-minute preview ≈ 30 billed minutes). Public repos are free.</p>
+      </section>
+
+      <section id="security" class="section">
+        <h2>Security</h2>
+        <ul class="checks">
+          <li>Structured run kinds only — no arbitrary argv from the frontend.</li>
+          <li>GitHub token only in Windows Credential Manager; redacted from logs, history and “Copy for AI help”.</li>
+          <li>Wizard downloads pinned and SHA-256 verified; artifacts size-capped, symlink-checked.</li>
+          <li>Strict CSP, exact-host opener allowlist, minimum Tauri capabilities.</li>
+          <li>Full audit: <a href="https://github.com/jojin1709/WSwift/blob/main/docs/SECURITY_REVIEW.md">docs/SECURITY_REVIEW.md</a>.</li>
+        </ul>
+      </section>
+
+      <section id="docs" class="section">
+        <h2>Docs</h2>
+        <div class="docs-links">
+          <a href="https://github.com/jojin1709/WSwift#readme">README</a>
+          <a href="https://github.com/jojin1709/WSwift/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+          <a href="https://github.com/jojin1709/WSwift/blob/main/docs/UI_SPEC.md">UI Spec</a>
+          <a href="https://github.com/jojin1709/WSwift/blob/main/docs/SECURITY_REVIEW.md">Security Review</a>
+          <a href="https://github.com/jojin1709/WSwift/blob/main/CHANGELOG.md">Changelog</a>
+          <a href="https://github.com/jojin1709/WSwift/blob/main/CONTRIBUTING.md">Contributing</a>
+          <a href="https://github.com/jojin1709/WSwift/releases">Releases</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>© 2026 JOJIN JOHN · Made in India 🇮🇳 · Animations by GSAP (© GreenSock)</span>
+      <span class="footer-links">
+        <a href="https://github.com/jojin1709/WSwift/blob/main/LICENSE">AGPL-3.0</a>
+        <a href="https://github.com/jojin1709/WSwift">GitHub</a>
+        <a href="https://www.linkedin.com/in/jojin-john/">LinkedIn</a>
+        <a href="https://github.com/sponsors/jojin1709">Sponsor</a>
+      </span>
+    </footer>
+
+    <script src="vendor/gsap.min.js"></script>
+    <script src="vendor/ScrollTrigger.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
