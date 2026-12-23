@@ -225,26 +225,17 @@ WSwift's Error Translator turns raw tool output into plain English plus fix step
 
 ## Screenshots
 
-> Screenshot files are added later (contributions welcome). They live in
-> [`docs/screenshots/`](docs/screenshots/) with these exact names. The image
-> references are kept in an HTML comment until the files exist, so the README
-> never shows broken images:
->
-> <!--
-> ![WSwift dashboard](docs/screenshots/dashboard.png)
-> ![Environment Doctor](docs/screenshots/doctor.png)
-> ![Projects](docs/screenshots/projects.png)
-> ![Cloud Mac build](docs/screenshots/cloud-build.png)
-> ![Build history](docs/screenshots/history.png)
-> -->
+![WSwift desktop app showing a Cloud Preview run](docs/screenshots/app.png)
+
+![HelloSwift running in the iPhone Simulator](docs/screenshots/simulator.png)
 
 | File | Shows |
 | --- | --- |
-| `dashboard.png` | Dashboard: hero strip, Environment Doctor health bar, activity feed |
-| `doctor.png` | Doctor card grid with a failing check and its Fix-it panel |
-| `projects.png` | Projects page with a registered SwiftPM project |
-| `cloud-build.png` | Cloud Mac build running on GitHub Actions with live steps |
-| `history.png` | Build history with filters and stored run logs |
+| `app.png` | WSwift on Windows 11: a successful Cloud Preview run (all steps green), the preview's commit and time, and the downloaded simulator preview |
+| `simulator.png` | HelloSwift running in the iPhone Simulator (captured by the Cloud Preview workflow, 1206×2622) |
+
+More captures (Dashboard, Environment Doctor, Projects, Cloud Mac build, Build history) are welcome in
+[`docs/screenshots/`](docs/screenshots/).
 
 ---
 

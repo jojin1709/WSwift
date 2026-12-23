@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in WSwift does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Before posting, remove tokens, Apple ID data and personal paths from logs.
+        A "Fix it" panel's **Copy for AI help** button produces a good, redacted report.
+  - type: input
+    id: version
+    attributes:
+      label: WSwift version
+      description: Shown in Settings → About (e.g. 0.3.0)
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2 / Windows 10 22H2"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the Cloud page
+        2. Click "Build on Cloud Mac"
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error text (redacted)
+      description: Paste the Fix-it panel text or the log drawer output. Never paste tokens.
+      render: text
+  - type: input
+    id: distro
+    attributes:
+      label: WSL distro (if relevant)
+      placeholder: Ubuntu-24.04

@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an idea for WSwift
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the workflow that is hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would you like WSwift to do? UI sketch welcome.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: markdown
+    attributes:
+      value: |
+        Please keep in mind WSwift's honest limits: iPhone installs need a device, an Apple ID and Xcode.xip;
+        free Apple ID builds expire after 7 days; Cloud builds are unsigned by default and private repos
+        use a 10x macOS minute multiplier.
