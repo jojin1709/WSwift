@@ -558,6 +558,37 @@ export async function pollGithubDeviceFlow(
   return invoke<GitHubAuthStatus | null>("poll_github_device_flow", { deviceCode });
 }
 
+export async function listSigningSecrets(projectId: string): Promise<string[]> {
+  return invoke<string[]>("list_signing_secrets", { projectId });
+}
+
+export async function uploadSigningSecrets(
+  projectId: string,
+  p12Path: string | null,
+  certPassword: string | null,
+  profilePath: string | null
+): Promise<string[]> {
+  return invoke<string[]>("upload_signing_secrets", {
+    projectId,
+    p12Path,
+    certPassword,
+    profilePath,
+  });
+}
+
+export async function pickFile(
+  title: string,
+  extensions: string[]
+): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title,
+    filters: [{ name: title, extensions }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
 export async function getGithubAuthStatus(): Promise<GitHubAuthStatus> {
   return invoke<GitHubAuthStatus>("get_github_auth_status");
 }

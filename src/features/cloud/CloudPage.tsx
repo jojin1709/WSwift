@@ -18,7 +18,10 @@ import {
 import {
   formatAppError,
   isAppError,
+  listSigningSecrets,
+  pickFile,
   pollGithubDeviceFlow,
+  uploadSigningSecrets,
   startGithubDeviceFlow,
   type AppError,
   type CloudArtifactResult,
@@ -132,6 +135,55 @@ export function CloudPage({
       if (timer) window.clearTimeout(timer);
     };
   }, [device, onGithubSignedIn]);
+
+  // Optional cloud signing material (uploaded to GitHub Actions secrets).
+  const [p12Path, setP12Path] = useState<string | null>(null);
+  const [certPassword, setCertPassword] = useState("");
+  const [profilePath, setProfilePath] = useState<string | null>(null);
+  const [signingSecrets, setSigningSecrets] = useState<string[]>([]);
+  const [signingBusy, setSigningBusy] = useState(false);
+  const [signingError, setSigningError] = useState<AppError | null>(null);
+  const [signingNote, setSigningNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!project || !auth.authenticated) {
+      setSigningSecrets([]);
+      return;
+    }
+    let active = true;
+    listSigningSecrets(project.id)
+      .then((names) => {
+        if (active) setSigningSecrets(names);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [project, auth.authenticated]);
+
+  const basename = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+  const handleSaveSigning = async () => {
+    if (!project) return;
+    setSigningBusy(true);
+    setSigningError(null);
+    setSigningNote(null);
+    try {
+      const uploaded = await uploadSigningSecrets(
+        project.id,
+        p12Path,
+        certPassword.length > 0 ? certPassword : null,
+        profilePath
+      );
+      setSigningNote(`Uploaded to GitHub: ${uploaded.join(", ")}`);
+      setCertPassword("");
+      setSigningSecrets(await listSigningSecrets(project.id));
+    } catch (err) {
+      setSigningError(toPanelError(err, "Could not save signing secrets."));
+    } finally {
+      setSigningBusy(false);
+    }
+  };
 
   const handleDownloadAgain = async () => {
     setDownloadingAgain(true);
@@ -381,6 +433,79 @@ export function CloudPage({
               </div>
             </div>
           </div>
+        )}
+      </section>
+
+      {/* Optional cloud signing secrets */}
+      <section className="glass-card flex flex-col gap-3 p-5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--color-text)]">
+          <KeyRound className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+          <span>Cloud signing (optional)</span>
+        </div>
+        <p className="text-xs text-[var(--color-muted)]">
+          Without these, cloud builds produce an <strong>unsigned IPA</strong> (sign it later
+          with AltStore or Sideloadly). Secrets are sealed-box encrypted and stored only as
+          GitHub Actions secrets — never on this PC.
+        </p>
+        {!project ? (
+          <p className="text-xs text-[var(--color-muted)]">Select a project first.</p>
+        ) : (
+          <>
+            {signingError && <ErrorPanel error={signingError} />}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void pickFile("Choose Apple .p12 certificate", ["p12", "pfx"]).then(
+                    (picked) => picked && setP12Path(picked)
+                  )
+                }
+                className="max-w-56 truncate rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+              >
+                {p12Path ? basename(p12Path) : "Choose .p12 certificate"}
+              </button>
+              <input
+                type="password"
+                value={certPassword}
+                onChange={(e) => setCertPassword(e.target.value)}
+                placeholder="Certificate password"
+                aria-label="Certificate password"
+                className="rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs text-[var(--color-text)]"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void pickFile("Choose provisioning profile", ["mobileprovision"]).then(
+                    (picked) => picked && setProfilePath(picked)
+                  )
+                }
+                className="max-w-56 truncate rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+              >
+                {profilePath ? basename(profilePath) : "Choose .mobileprovision"}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  signingBusy || (!p12Path && !profilePath && certPassword.length === 0)
+                }
+                onClick={() => void handleSaveSigning()}
+                className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+              >
+                {signingBusy ? "Uploading…" : "Save signing secrets"}
+              </button>
+            </div>
+            {signingSecrets.length > 0 && (
+              <p className="text-[11px] text-[var(--color-ok)]">
+                On GitHub: {signingSecrets.join(", ")}
+              </p>
+            )}
+            {signingNote && (
+              <p className="text-[11px] text-[var(--color-ok)]">{signingNote}</p>
+            )}
+            <p className="text-[11px] text-[var(--color-muted)]">
+              Free Apple ID builds expire after 7 days; a secondary Apple ID is recommended.
+            </p>
+          </>
         )}
       </section>
 
