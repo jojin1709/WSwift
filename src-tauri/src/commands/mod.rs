@@ -66,6 +66,11 @@ fn parse_bool_setting(value: Option<&str>) -> bool {
 /// Reads the full settings aggregate (SQLite settings table + defaults).
 #[tauri::command]
 pub fn get_app_settings(db: State<'_, Database>) -> Result<AppSettings, AppError> {
+    app_settings_from_db(&db)
+}
+
+/// Pure DB-backed settings read (unit-testable without Tauri state).
+pub fn app_settings_from_db(db: &Database) -> Result<AppSettings, AppError> {
     let get = |key: &str| db.get_setting(key).ok().flatten();
     let editor_font_size = get(SETTING_EDITOR_FONT_SIZE)
         .and_then(|v| v.trim().parse::<i64>().ok())
@@ -185,6 +190,47 @@ mod tests {
         assert!(validate_setting(SETTING_DEFAULT_PARENT_DIR, "  ").is_err());
         assert!(validate_setting("not_a_setting", "x").is_err());
         assert!(validate_setting(SETTING_WSL_USER, "jojin").is_err());
+    }
+
+    #[test]
+    fn fresh_database_yields_first_run_defaults() {
+        // Phase 6d step 5: a brand-new wswift.db must give the banner its
+        // "never completed / never dismissed" starting point, the default
+        // projects parent, and sane editor defaults.
+        let db = Database::open_in_memory().unwrap();
+        let settings = app_settings_from_db(&db).unwrap();
+        assert_eq!(settings.wsl_distro, None);
+        assert_eq!(settings.wsl_user, None);
+        assert_eq!(settings.default_parent_dir, r"C:\wswift-projects");
+        assert_eq!(settings.editor_font_size, DEFAULT_EDITOR_FONT_SIZE);
+        assert!(!settings.editor_word_wrap);
+        assert!(!settings.reduce_motion);
+        assert!(!settings.wizard_completed);
+        assert!(!settings.setup_banner_dismissed);
+        assert!(db.list_projects().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fresh_file_database_opens_with_first_run_defaults_and_persists() {
+        // End-to-end version of the fresh-install check against a real
+        // wswift.db file in a temp app-data dir (Phase 6d step 5).
+        let dir = std::env::temp_dir().join(format!("wswift_firstrun_{}", uuid::Uuid::new_v4()));
+        let db_path = dir.join("wswift.db");
+        {
+            let db = Database::open(&db_path).unwrap();
+            let settings = app_settings_from_db(&db).unwrap();
+            assert_eq!(settings.default_parent_dir, r"C:\wswift-projects");
+            assert!(!settings.wizard_completed);
+            assert!(!settings.setup_banner_dismissed);
+            db.set_setting(SETTING_WIZARD_COMPLETED, "true").unwrap();
+        }
+        // Reopen: defaults were materialized by migration and the
+        // completed flag persists across restarts.
+        let db = Database::open(&db_path).unwrap();
+        let reopened = app_settings_from_db(&db).unwrap();
+        assert!(reopened.wizard_completed);
+        assert_eq!(reopened.default_parent_dir, r"C:\wswift-projects");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

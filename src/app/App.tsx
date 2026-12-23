@@ -14,6 +14,7 @@ import { DevicesPage } from "@/features/devices/DevicesPage";
 import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
+import { shouldShowSetupBanner } from "@/lib/setupBanner";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -935,12 +936,13 @@ export function App() {
   const requiredFailures = checks.filter(
     (c) => !OPTIONAL_CHECK_IDS.has(c.id) && c.status !== "ok"
   ).length;
-  const showSetupBanner =
-    settingsLoaded &&
-    checks.length > 0 &&
-    requiredFailures > 0 &&
-    !appSettings.wizardCompleted &&
-    !appSettings.setupBannerDismissed;
+  const showSetupBanner = shouldShowSetupBanner({
+    settingsLoaded,
+    checksLoaded: checks.length > 0,
+    requiredFailures,
+    wizardCompleted: appSettings.wizardCompleted,
+    setupBannerDismissed: appSettings.setupBannerDismissed,
+  });
 
   const paletteCommands: PaletteCommand[] = [
     { id: "go-dashboard", label: "Go to Dashboard", group: "Go to page", keywords: "doctor home", run: () => setActivePage("dashboard") },
