@@ -470,7 +470,16 @@ pub fn parse_xtool_version(success: bool, stdout: &str, stderr: &str) -> DoctorC
 pub fn parse_ios_sdk(success: bool, stdout: &str) -> DoctorCheckResult {
     let trimmed = stdout.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if success && !trimmed.is_empty() && (lower.contains("iphoneos") || lower.contains("ios")) {
+    // Real outputs that mean "installed":
+    // - `xtool sdk status`: "Darwin SDK is installed" + Path/Flavor/Version lines
+    // - `swift sdk list`:    "darwin"
+    // - legacy folder list:  "iPhoneOS18.2.sdk" / "...darwin.artifactbundle"
+    let looks_installed = lower.contains("darwin")
+        || lower.contains("iphoneos")
+        || lower.contains("ios")
+        || lower.contains(".sdk")
+        || lower.contains("artifactbundle");
+    if success && !trimmed.is_empty() && looks_installed {
         return DoctorCheckResult {
             id: "ios_sdk".into(),
             title: "iOS SDK (Xcode.xip)".into(),
@@ -789,7 +798,11 @@ async fn check_ios_sdk(target_distro: Option<&str>, user: Option<&str>) -> Docto
         );
     };
 
-    let cmd = "xtool sdk list 2>/dev/null || ls ~/.xtool/SDK 2>/dev/null";
+    // `xtool sdk list` never existed; the documented checks are
+    // `xtool sdk status` (xtool >= 1.18) and `swift sdk list`, with the
+    // install folder as a last resort. The SDK lives under
+    // ~/.swiftpm/swift-sdks/darwin.artifactbundle (not ~/.xtool/SDK).
+    let cmd = "xtool sdk status 2>/dev/null || swift sdk list 2>/dev/null || ls ~/.swiftpm/swift-sdks 2>/dev/null";
     match exec_in_wsl(distro, user, cmd).await {
         CmdOutcome::Finished {
             success, stdout, ..
@@ -1097,5 +1110,34 @@ mod tests {
         assert_eq!(ok.status, DoctorStatus::Ok);
         let missing = parse_ios_sdk(true, "");
         assert_eq!(missing.status, DoctorStatus::Missing);
+    }
+
+    #[test]
+    fn parses_real_installed_sdk_output() {
+        // Real `xtool sdk status` output after installing Xcode_27.3.xip
+        // (xtool 1.26.0): the old parser failed this because none of the
+        // text contains "iphoneos"/"ios".
+        let status = concat!(
+            "Darwin SDK is installed\n",
+            "  Path: /home/jojoubu/.swiftpm/swift-sdks/darwin.artifactbundle\n",
+            "  Flavor: normal\n",
+            "  Version: epoch=4,darwinTools=1.1.0,oam=1.4.1\n",
+        );
+        let ok = parse_ios_sdk(true, status);
+        assert_eq!(ok.status, DoctorStatus::Ok);
+        assert_eq!(ok.detail, "Darwin SDK is installed");
+        assert!(ok.fix_action.is_none());
+
+        // Real `swift sdk list` output.
+        let swift_list = parse_ios_sdk(true, "darwin\n");
+        assert_eq!(swift_list.status, DoctorStatus::Ok);
+
+        // A real failed install must still be Missing.
+        let failed = parse_ios_sdk(
+            false,
+            "Error: Could not read Darwin SDK metadata at /home/u/.swiftpm/swift-sdks",
+        );
+        assert_eq!(failed.status, DoctorStatus::Missing);
+        assert_eq!(failed.fix_action, Some(DoctorFixAction::SelectXcodeXip));
     }
 }
