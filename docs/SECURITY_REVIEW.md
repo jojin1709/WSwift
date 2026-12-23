@@ -16,6 +16,55 @@ or arbitrary code execution. Local same-user malware is mostly out of scope.
 
 ---
 
+## Resolution status (updated in Phase 6c step 2)
+
+| Finding | Status | Commit / notes |
+| --- | --- | --- |
+| H1 — free-form `start_run(program, args, cwd)` | **Fixed** | `49a91d6` — structured `RunKind` only; Rust builds argv; project kinds resolve cwd from the registry |
+| H2 — opener `https://*` wildcard | **Fixed** | `10f7301` — exact-host allowlist (capability + frontend guard + tests both sides) |
+| H3 — unpinned/unverified wizard downloads | **Fixed** | `8374e3e` — swiftly 1.2.0 + xtool 1.26.0 pinned in `services/pins.rs`, SHA-256 verified before install |
+| M1 — askpass env exposure / temp script | **Fixed** | `45f7c86` — app-private dir, `create_new`, read-only, drop-guard delete, token env scoped to the one git process, `GIT_TERMINAL_PROMPT=0`, hooks disabled (`-c core.hooksPath=NUL`) on credentialed calls |
+| M2 — artifact download URL/size/symlink | **Fixed** | `f503d5a` — api.github.com-only Bearer, token-free redirect, HTTPS-only, 200 MB / 1 GB / 5000-entry caps, fixed zip filename, symlink refusal, partial cleanup |
+| M3 — Doctor timeout orphans | **Fixed** | `19ddb5a` — `kill_on_drop(true)` + explicit process-tree kill on timeout |
+| M4 — passwordless sudo / `NOPASSWD:ALL` | **Accepted** | See “Accepted risks” below |
+| M5 — unbounded log memory | **Fixed** | `19ddb5a` — 5000-line caps in Rust batcher and `useRun` (drop-oldest), 16K-char decoder line cap |
+| M6 — Monaco → DOMPurify advisory | **Accepted** | See “Accepted risks” below |
+| M7 — symlink-following file walk | **Fixed** | `19ddb5a` — `file_type()`-based walk, depth/entry caps |
+| L1 — CSP hardening extras | Remaining (Low) | `object-src`/`base-uri`/`frame-ancestors` not yet added explicitly |
+| L2 — `core:default` broader than documented | Remaining (Low) | Document or narrow when next touching capabilities |
+| L3 — bare names via `PATH` | Remaining (Low) | Absolute resolution already used for vswhere/usbipd/winget; extend opportunistically |
+| L4 — watcher ignores too little | Remaining (Low) | Add `.swiftpm`/`build`/`xtool` + burst coalescing when next touching watcher |
+| L5 — double cloud-build start via palette | Remaining (Low) | Add in-flight guard in `handleStartCloudBuild` |
+| L6 — HTTP client explicit redirect/timeout policy | **Partially fixed** | `f503d5a` (artifact path: no-redirect first hop, capped streaming); general client unchanged |
+| L7 — editor TOCTOU symlink swap | Remaining (Low) | Precondition is local write access to the project tree |
+| L8 — terminal escape injection | Remaining (Low) | Cosmetic spoofing only in current xterm config |
+| L9 — startup `expect`s | Remaining (Low) | Fail-fast is defensible; a DB-recovery dialog is a nicety |
+| L10 — watchpoints (labels/log_text/DB plaintext) | Standing guidance | No leak found; keep secrets out of argv/labels/history |
+| L11 — dev-only code in release | **Fixed** | `49a91d6` — `DevPing` exists only under `cfg(debug_assertions)`; dev ping button stays `import.meta.env.DEV`-gated |
+| §9 — `cargo audit` unavailable | Remaining (process) | Install `cargo-audit` + add audit steps to CI when CI exists |
+
+### Accepted risks (with reasoning)
+
+- **Passwordless WSL dev user (`NOPASSWD:ALL`, empty password) — M4.**
+  Accepted for now: WSwift's whole local-build model needs scripted,
+  non-interactive root inside a *throwaway dev distro* on a personal
+  machine (the same reason the wizard creates a dedicated user instead of
+  touching the host Windows account). The wizard UI explains the root user
+  up front, and anything that can run as that Linux user already executes
+  arbitrary code inside the distro — sudo mainly removes one more prompt.
+  Residual risk (malicious build scripts get instant root in WSL) is real
+  but bounded to the distro. Revisit if WSwift ever targets shared/
+  multi-user machines: scope sudoers to specific commands then.
+- **Monaco → DOMPurify advisory (GHSA-qm7q-q8h9-jg8q / GHSA-hrxw-jjj6-2g2g)
+  — M6.** Accepted: the app renders no HTML anywhere (no
+  `dangerouslySetInnerHTML`), so the sanitizer-bypass path has no entry
+  point in WSwift today; Monaco's internal markdown rendering only ever
+  sees WSwift's own editor models. The only published fix was a *breaking*
+  Monaco downgrade — worse than the advisory. Revisit on the next Monaco
+  bump that pulls a patched DOMPurify in-range; re-run `npm audit` then.
+
+---
+
 ## Verified good (no action needed)
 
 - **No shell-plugin / fs-plugin capabilities at all.** The frontend cannot

@@ -71,6 +71,16 @@ The Setup Wizard downloads two tools inside WSL and executes them, so both are *
 
 ---
 
+## Security
+
+- **Structured runs only:** the frontend sends a run *kind* (e.g. “install swiftly”, “bind USB device 2-4”), never a program/argv/cwd — Rust builds the command itself, validates every parameter (username, busid, repo, project), and only runs project builds inside registered project folders.
+- **Tight Tauri surface:** minimum capabilities, no shell/fs plugins, strict CSP (`script-src 'self'`), and the external-link opener is restricted to an exact host allowlist (github.com, swift.org, xcodereleases.com, developer.apple.com, …).
+- **Secrets:** the GitHub token lives only in Windows Credential Manager — never in SQLite, argv, logs, or the frontend. Git credentials are passed via a one-shot env var to a single git process with hooks disabled, and all git error output is redacted before it reaches the UI, history, or “Copy for AI help”.
+- **Downloads:** wizard installers are version-pinned and SHA-256-verified before execution (see [Download Trust Model](#download-trust-model-setup-wizard)); cloud artifacts are size-capped, symlink-checked, and extracted under a fixed filename.
+- Full audit trail, findings, and accepted risks: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md). Accepted by design: the passwordless dev user inside the local WSL distro (see the review for reasoning).
+
+---
+
 ## Development Status
 
 | Phase | Scope | Status |
