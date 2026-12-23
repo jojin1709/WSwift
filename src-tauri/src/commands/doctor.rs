@@ -36,25 +36,63 @@ enum CmdOutcome {
     Failed(String),
 }
 
+async fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .await;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .stdin(Stdio::null())
+            .status()
+            .await;
+    }
+}
+
 async fn exec_with_timeout(program: &str, args: &[&str]) -> CmdOutcome {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdin(Stdio::null());
+        .stdin(Stdio::null())
+        // Dropping the child on timeout kills the direct process;
+        // the explicit tree kill below covers grandchildren (M3 fix).
+        .kill_on_drop(true);
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    match timeout(CHECK_TIMEOUT, cmd.output()).await {
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return CmdOutcome::NotFound,
+        Err(err) => return CmdOutcome::Failed(err.to_string()),
+    };
+    let pid = child.id();
+
+    match timeout(CHECK_TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => CmdOutcome::Finished {
             success: output.status.success(),
             stdout: output.stdout,
             stderr: output.stderr,
         },
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => CmdOutcome::NotFound,
         Ok(Err(err)) => CmdOutcome::Failed(err.to_string()),
-        Err(_) => CmdOutcome::TimedOut,
+        Err(_) => {
+            if let Some(pid) = pid {
+                kill_process_tree(pid).await;
+            }
+            CmdOutcome::TimedOut
+        }
     }
 }
 

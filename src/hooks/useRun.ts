@@ -86,6 +86,34 @@ export function shouldShowErrorPanel(
   );
 }
 
+/** Maximum log lines retained per run in memory (drop-oldest). Mirrors
+ * the Rust-side cap in `services/runner.rs` (security review M5). */
+export const MAX_RETAINED_LOG_LINES = 5000;
+
+/** Trims log chunks to the newest `maxLines` lines, dropping oldest. */
+export function capRunChunks(
+  chunks: RunLogChunk[],
+  maxLines: number = MAX_RETAINED_LOG_LINES
+): RunLogChunk[] {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.lines.length, 0);
+  if (total <= maxLines) return chunks;
+  let toDrop = total - maxLines;
+  const out: RunLogChunk[] = [];
+  for (const chunk of chunks) {
+    if (toDrop >= chunk.lines.length) {
+      toDrop -= chunk.lines.length;
+      continue;
+    }
+    out.push(
+      toDrop > 0
+        ? { stream: chunk.stream, lines: chunk.lines.slice(toDrop) }
+        : chunk
+    );
+    toDrop = 0;
+  }
+  return out;
+}
+
 export interface RunStreamSubscriber {
   onChunk: (runId: string, chunk: RunLogChunk) => void;
   onClear: (runId: string) => void;
@@ -154,7 +182,7 @@ export function useRun(): UseRunResult {
       setRuns((prev) =>
         prev.map((run) =>
           run.runId === event.runId
-            ? { ...run, chunks: [...run.chunks, chunk] }
+            ? { ...run, chunks: capRunChunks([...run.chunks, chunk]) }
             : run
         )
       );
@@ -319,7 +347,7 @@ export function useRun(): UseRunResult {
         exitCode: result?.exitCode ?? null,
         startedAt: now,
         finishedAt: now,
-        chunks: [{ stream: "stderr", lines: text.split("\n") }],
+        chunks: capRunChunks([{ stream: "stderr", lines: text.split("\n") }]),
         historyStatus: result?.historyStatus,
       };
       setRuns((prev) => [...prev, record]);

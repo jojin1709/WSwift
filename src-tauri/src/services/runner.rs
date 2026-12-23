@@ -258,12 +258,22 @@ struct StreamLine {
 /// - UTF-16LE (for `wsl.exe`) with BOM or NUL-byte detection, preserving odd-byte boundaries across reads.
 /// - Plain UTF-8 for other commands (and UTF-8 fallback when `wsl` emits UTF-8 text).
 /// - Splitting lines on `\r\n`, `\n`, or `\r` so progress updates stream immediately.
+// Maximum retained lines forwarded per run; further lines are dropped
+// (with a one-time truncation notice) so a noisy run cannot grow memory
+// without bound. Mirrored by the frontend cap in `useRun` (M5 fix).
+pub const MAX_LOG_LINES_PER_RUN: usize = 5000;
+
+/// Maximum characters in a single decoded line; longer lines are flushed
+/// in capped pieces instead of buffering one endless line (M5 fix).
+pub const MAX_LINE_CHARS: usize = 16_384;
+
 #[derive(Debug)]
 pub struct StreamLineDecoder {
     is_wsl: bool,
     mode: Option<bool>, // Some(true) = UTF-16LE, Some(false) = UTF-8
     pending_bytes: Vec<u8>,
     pending_text: String,
+    pending_chars: usize,
     saw_cr: bool,
 }
 
@@ -274,6 +284,7 @@ impl StreamLineDecoder {
             mode: if is_wsl { None } else { Some(false) },
             pending_bytes: Vec::new(),
             pending_text: String::new(),
+            pending_chars: 0,
             saw_cr: false,
         }
     }
@@ -342,6 +353,7 @@ impl StreamLineDecoder {
             }
             if ch == '\r' {
                 lines.push(std::mem::take(&mut self.pending_text));
+                self.pending_chars = 0;
                 self.saw_cr = true;
             } else if ch == '\n' {
                 if self.saw_cr {
@@ -350,9 +362,17 @@ impl StreamLineDecoder {
                     continue;
                 }
                 lines.push(std::mem::take(&mut self.pending_text));
+                self.pending_chars = 0;
             } else {
                 self.saw_cr = false;
                 self.pending_text.push(ch);
+                self.pending_chars += 1;
+                if self.pending_chars >= MAX_LINE_CHARS {
+                    // Flush an over-long line in capped pieces rather than
+                    // buffering it without bound.
+                    lines.push(std::mem::take(&mut self.pending_text));
+                    self.pending_chars = 0;
+                }
             }
         }
 
@@ -526,20 +546,49 @@ async fn run_batcher(app: AppHandle, run_id: String, mut rx: mpsc::Receiver<Stre
     let mut interval = tokio::time::interval(BATCH_FLUSH_INTERVAL);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
+    // Forward at most MAX_LOG_LINES_PER_RUN lines, then drop (with one
+    // truncation notice) so a noisy run cannot grow memory without bound.
+    let mut forwarded: usize = 0;
+    let mut truncation_notice_sent = false;
+
     loop {
         tokio::select! {
             maybe_line = rx.recv() => {
                 match maybe_line {
-                    Some(StreamLine { stream: StreamKind::Stdout, line }) => {
-                        stdout_buf.push(line);
-                        if stdout_buf.len() >= BATCH_MAX_LINES {
-                            flush_buffer(&app, &run_id, StreamKind::Stdout, &mut stdout_buf);
+                    Some(StreamLine { stream, line }) => {
+                        if forwarded >= MAX_LOG_LINES_PER_RUN {
+                            if !truncation_notice_sent {
+                                truncation_notice_sent = true;
+                                let notice = format!(
+                                    "[WSwift] Log output truncated after {MAX_LOG_LINES_PER_RUN} lines."
+                                );
+                                match stream {
+                                    StreamKind::Stdout => {
+                                        stdout_buf.push(notice);
+                                        flush_buffer(&app, &run_id, StreamKind::Stdout, &mut stdout_buf);
+                                    }
+                                    StreamKind::Stderr => {
+                                        stderr_buf.push(notice);
+                                        flush_buffer(&app, &run_id, StreamKind::Stderr, &mut stderr_buf);
+                                    }
+                                }
+                            }
+                            continue;
                         }
-                    }
-                    Some(StreamLine { stream: StreamKind::Stderr, line }) => {
-                        stderr_buf.push(line);
-                        if stderr_buf.len() >= BATCH_MAX_LINES {
-                            flush_buffer(&app, &run_id, StreamKind::Stderr, &mut stderr_buf);
+                        forwarded += 1;
+                        match stream {
+                            StreamKind::Stdout => {
+                                stdout_buf.push(line);
+                                if stdout_buf.len() >= BATCH_MAX_LINES {
+                                    flush_buffer(&app, &run_id, StreamKind::Stdout, &mut stdout_buf);
+                                }
+                            }
+                            StreamKind::Stderr => {
+                                stderr_buf.push(line);
+                                if stderr_buf.len() >= BATCH_MAX_LINES {
+                                    flush_buffer(&app, &run_id, StreamKind::Stderr, &mut stderr_buf);
+                                }
+                            }
                         }
                     }
                     None => {
@@ -840,6 +889,25 @@ mod tests {
                 "100.0%",
                 "Done",
             ]
+        );
+    }
+
+    #[test]
+    fn caps_single_line_length_in_decoder() {
+        use super::MAX_LINE_CHARS;
+        let mut decoder = StreamLineDecoder::new(false);
+        let huge = "a".repeat(MAX_LINE_CHARS * 2 + 10);
+        let mut lines = decoder.push_bytes(huge.as_bytes());
+        lines.extend(decoder.finish());
+        assert!(lines.len() >= 2, "over-long line should flush in pieces");
+        assert!(
+            lines.iter().all(|l| l.chars().count() <= MAX_LINE_CHARS),
+            "no piece may exceed the cap: {:?}",
+            lines.iter().map(|l| l.len()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            lines.iter().map(|l| l.len()).sum::<usize>(),
+            MAX_LINE_CHARS * 2 + 10
         );
     }
 

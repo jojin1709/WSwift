@@ -35,7 +35,13 @@ vi.mock("@/lib/tauri", () => ({
   },
 }));
 
-import { getRunTabStatus, shouldShowErrorPanel, useRun } from "./useRun";
+import {
+  capRunChunks,
+  getRunTabStatus,
+  shouldShowErrorPanel,
+  useRun,
+  type RunLogChunk,
+} from "./useRun";
 
 describe("useRun", () => {
   beforeEach(() => {
@@ -261,6 +267,22 @@ describe("useRun", () => {
     expect(record?.exitCode).toBe(0);
     expect(record && getRunTabStatus(record)).toBe("success");
     expect(record && shouldShowErrorPanel(record, result.current.getRunText(runId))).toBe(false);
+  });
+
+  it("caps retained log chunks at 5000 lines dropping oldest", () => {
+    const chunk = (from: number, count: number): RunLogChunk => ({
+      stream: "stdout",
+      lines: Array.from({ length: count }, (_, i) => `line-${from + i}`),
+    });
+    const capped = capRunChunks([chunk(0, 3000), chunk(3000, 3000)]);
+    const all = capped.flatMap((c) => c.lines);
+    expect(all.length).toBe(5000);
+    expect(all[0]).toBe("line-1000");
+    expect(all[all.length - 1]).toBe("line-5999");
+
+    // Under the cap: unchanged.
+    const small = [chunk(0, 3)];
+    expect(capRunChunks(small)).toBe(small);
   });
 
   it("cleans up event listeners on unmount", async () => {

@@ -99,18 +99,34 @@ fn resolve_registered_project(db: &Database, project_id: &str) -> Result<Project
     })
 }
 
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ProjectFileEntry>) {
+/// Maximum walk depth / entry count for `collect_files` (M5/M7 bounds).
+const MAX_WALK_DEPTH: usize = 32;
+const MAX_WALK_ENTRIES: usize = 10_000;
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ProjectFileEntry>, depth: usize) {
+    if depth > MAX_WALK_DEPTH || out.len() >= MAX_WALK_ENTRIES {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if out.len() >= MAX_WALK_ENTRIES {
+            return;
+        }
         let path = entry.path();
         if should_ignore_path(&path) {
             continue;
         }
-        if path.is_dir() {
-            collect_files(root, &path, out);
-        } else if path.is_file() {
+        // `DirEntry::file_type` does not follow symlinks: symlinked dirs are
+        // never recursed into (no outside-tree listing, no symlink cycles)
+        // and symlinked files are skipped entirely.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            collect_files(root, &path, out, depth + 1);
+        } else if file_type.is_file() {
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -423,7 +439,7 @@ pub fn list_project_files(
     })?;
 
     let mut files = Vec::new();
-    collect_files(&canonical, &canonical, &mut files);
+    collect_files(&canonical, &canonical, &mut files, 0);
     files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(files)
 }
@@ -499,6 +515,45 @@ mod tests {
 
         assert!(detect_project_kind(&empty_dir).is_err());
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn collect_files_does_not_follow_symlinked_dirs() {
+        let base = std::env::temp_dir().join(format!("wswift_walk_{}", Uuid::new_v4()));
+        let proj = base.join("proj");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(proj.join("Main.swift"), "print(1)").unwrap();
+        std::fs::write(outside.join("Secret.swift"), "secret").unwrap();
+        // Symlink creation may be denied without Developer Mode; skip then.
+        if std::os::windows::fs::symlink_dir(&outside, proj.join("link")).is_err() {
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        std::fs::write(proj.join("Linked.swift"), "x").unwrap();
+        #[cfg(windows)]
+        {
+            let _ = std::os::windows::fs::symlink_file(
+                outside.join("Secret.swift"),
+                proj.join("linked-file.swift"),
+            );
+        }
+
+        let mut out = Vec::new();
+        collect_files(&proj, &proj, &mut out, 0);
+        let names: Vec<&str> = out.iter().map(|f| f.relative_path.as_str()).collect();
+        assert!(names.iter().any(|n| n.ends_with("Main.swift")), "{names:?}");
+        assert!(
+            !names.iter().any(|n| n.contains("Secret")),
+            "walk must not follow symlinks outside the project: {names:?}"
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("linked-file")),
+            "symlinked files must be skipped: {names:?}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
