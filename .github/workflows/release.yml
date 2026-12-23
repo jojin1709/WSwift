@@ -1,0 +1,60 @@
+name: Release
+
+# Push a version tag (e.g. v0.1.0) to build the NSIS installer and attach
+# it to a GitHub Release. The tag must match the version in package.json /
+# Cargo.toml / tauri.conf.json (enforced by a unit test in CI).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build NSIS installer (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Set up Rust (stable MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build installer and publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "WSwift ${{ github.ref_name }}"
+          releaseBody: |
+            See CHANGELOG.md for what's new in this release.
+
+            Install: download `WSwift_0.1.0_x64-setup.exe` (per-user NSIS
+            installer, no administrator needed) and run it. The installer
+            is currently unsigned, so SmartScreen may warn on first run —
+            click "More info → Run anyway" only if you downloaded it from
+            this official release page.
+          releaseDraft: false
+          prerelease: false
+          args: --target x86_64-pc-windows-msvc
