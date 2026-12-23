@@ -22,6 +22,9 @@ export function buildAiHelpText(err: AppError, translated: TranslatedError | nul
 
 interface ErrorPanelProps {
   error: AppError;
+  /** Optional one-click fix rendered next to the copy/show-raw buttons
+   * (e.g. the OneDrive "Move project" helper). */
+  action?: { label: string; onClick: () => void; busy?: boolean };
 }
 
 /**
@@ -30,7 +33,7 @@ interface ErrorPanelProps {
  * "Copy for AI help" button. Falls back to the raw AppError fields when
  * IPC is unavailable (browser preview / tests).
  */
-export function ErrorPanel({ error }: ErrorPanelProps) {
+export function ErrorPanel({ error, action }: ErrorPanelProps) {
   const [translated, setTranslated] = useState<TranslatedError | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -126,6 +129,17 @@ export function ErrorPanel({ error }: ErrorPanelProps) {
           )}
           <span>{copied ? "Copied!" : "Copy for AI help"}</span>
         </button>
+        {action && (
+          <button
+            type="button"
+            disabled={action.busy}
+            onClick={action.onClick}
+            className="inline-flex items-center gap-1 rounded bg-[var(--color-amber)] px-2.5 py-1 text-[11px] font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+          >
+            <Wrench className="h-3 w-3" aria-hidden="true" />
+            <span>{action.busy ? "Working…" : action.label}</span>
+          </button>
+        )}
       </div>
     </div>
   );

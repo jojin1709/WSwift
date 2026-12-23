@@ -380,6 +380,13 @@ export async function addProject(path: string): Promise<Project> {
   return invoke<Project>("add_project", { path });
 }
 
+export async function moveProject(
+  projectId: string,
+  destParent: string
+): Promise<Project> {
+  return invoke<Project>("move_project", { projectId, destParent });
+}
+
 export async function removeProject(id: string): Promise<void> {
   return invoke<void>("remove_project", { id });
 }

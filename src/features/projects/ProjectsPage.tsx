@@ -14,6 +14,7 @@ import {
   Loader2,
   AlertTriangle,
 } from "lucide-react";
+import { isInsideOneDrive } from "@/lib/oneDrive";
 import {
   isAppError,
   pickFolder,
@@ -37,19 +38,6 @@ interface ProjectsPageProps {
 }
 
 const PROJECT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/;
-
-/** True when any path segment is a OneDrive folder (`OneDrive`, `OneDrive - Personal`, ...). */
-function isInsideOneDrive(path: string): boolean {
-  const cleaned = path.replace(/^\\\\\?\\/, "").replace(/\//g, "\\").toLowerCase();
-  return cleaned
-    .split("\\")
-    .some(
-      (segment) =>
-        segment === "onedrive" ||
-        segment.startsWith("onedrive ") ||
-        segment.startsWith("onedrive-")
-    );
-}
 
 export function ProjectsPage({
   projects,

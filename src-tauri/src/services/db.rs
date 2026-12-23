@@ -363,6 +363,29 @@ impl Database {
         Ok(())
     }
 
+    /// Re-points a project at a new folder (used by the OneDrive "Move
+    /// project" helper). Fails on the UNIQUE(path) constraint if another
+    /// project already uses that folder.
+    pub fn update_project_path(&self, id: &str, path: &str) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        conn.execute(
+            "UPDATE projects SET path = ?2 WHERE id = ?1",
+            params![id, crate::services::paths::clean_path_str(path)],
+        )
+        .map_err(|err| {
+            let message = if err.to_string().contains("UNIQUE") {
+                "Another project already uses that folder."
+            } else {
+                "Could not update the project folder."
+            };
+            AppError::new("DB_WRITE_FAILED", message).with_raw(err.to_string())
+        })?;
+        Ok(())
+    }
+
     pub fn touch_project(&self, id: &str, timestamp: i64) -> Result<(), AppError> {
         let conn = self
             .conn
@@ -633,6 +656,44 @@ mod tests {
 
         db.remove_project("p1").unwrap();
         assert!(db.list_projects().unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_project_path_moves_the_record_and_keeps_uniqueness() {
+        let db = Database::open_in_memory().unwrap();
+        let mk = |id: &str, path: &str| Project {
+            id: id.into(),
+            name: id.into(),
+            path: path.into(),
+            kind: ProjectKind::SwiftPackage,
+            created_at: 1,
+            last_opened_at: 1,
+            github_repo: None,
+            last_cloud_run_id: None,
+            last_cloud_status: None,
+            last_cloud_minutes: None,
+        };
+        db.insert_project(&mk("p1", r"C:\old\OneDrive\Proj"))
+            .unwrap();
+        db.insert_project(&mk("p2", r"C:\wswift-projects\Other"))
+            .unwrap();
+
+        db.update_project_path("p1", r"C:\wswift-projects\Proj")
+            .unwrap();
+        assert_eq!(
+            db.get_project("p1").unwrap().unwrap().path,
+            r"C:\wswift-projects\Proj"
+        );
+
+        // UNIQUE(path) conflict -> friendly message, nothing changed.
+        let err = db
+            .update_project_path("p1", r"C:\wswift-projects\Other")
+            .unwrap_err();
+        assert!(err.message.contains("already uses"), "{}", err.message);
+        assert_eq!(
+            db.get_project("p1").unwrap().unwrap().path,
+            r"C:\wswift-projects\Proj"
+        );
     }
 
     #[test]

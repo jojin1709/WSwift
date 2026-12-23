@@ -378,6 +378,31 @@ pub async fn create_project(
     Ok(project)
 }
 
+/// Copies a project out of OneDrive into `dest_parent` (default
+/// `C:\wswift-projects`), updates its record, re-points the watcher, and
+/// leaves the old folder untouched.
+#[tauri::command]
+pub fn move_project(
+    app: AppHandle,
+    db: State<'_, Database>,
+    watcher: State<'_, ProjectWatcher>,
+    project_id: String,
+    dest_parent: String,
+) -> Result<Project, AppError> {
+    if dest_parent.trim().is_empty() {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "Choose a destination folder for the project.",
+        ));
+    }
+    let project = resolve_registered_project(&db, &project_id)?;
+    let moved = relocate_project(&db, &project, Path::new(dest_parent.trim()))?;
+    if let Ok(canonical) = canonical_clean(Path::new(&moved.path)) {
+        let _ = watcher.watch(app, moved.id.clone(), canonical);
+    }
+    Ok(moved)
+}
+
 #[tauri::command]
 pub fn open_in_vscode(db: State<'_, Database>, project_id: String) -> Result<(), AppError> {
     let project = resolve_registered_project(&db, &project_id)?;
@@ -469,6 +494,114 @@ pub fn write_project_file(
     let valid_path = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
     std::fs::write(valid_path, content).map_err(|err| {
         AppError::new("WRITE_FAILED", "Could not save file.").with_raw(err.to_string())
+    })
+}
+
+/// Folders never copied by the "Move project" helper (build output; the
+/// old folder is kept untouched, so nothing is lost).
+pub const MOVE_EXCLUDED_DIRS: &[&str] = &[".build", "xtool", "node_modules"];
+
+/// Recursively copies `src` to `dst`, skipping excluded directory names and
+/// never following symlinks. Returns the number of files copied.
+pub fn copy_dir_excluding(src: &Path, dst: &Path, excluded: &[&str]) -> Result<u64, AppError> {
+    std::fs::create_dir_all(dst).map_err(|err| {
+        AppError::new("COPY_FAILED", "Could not create the destination folder.")
+            .with_raw(err.to_string())
+    })?;
+    let entries = std::fs::read_dir(src).map_err(|err| {
+        AppError::new("COPY_FAILED", "Could not read the project folder.").with_raw(err.to_string())
+    })?;
+    let mut copied = 0u64;
+    for entry in entries {
+        let entry = entry.map_err(|err| {
+            AppError::new("COPY_FAILED", "Could not read a project entry.")
+                .with_raw(err.to_string())
+        })?;
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        if excluded.iter().any(|e| lower == e.to_ascii_lowercase()) {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        let file_type = entry.file_type().map_err(|err| {
+            AppError::new("COPY_FAILED", "Could not inspect a project entry.")
+                .with_raw(err.to_string())
+        })?;
+        if file_type.is_symlink() {
+            continue; // never follow links out of the project
+        }
+        if file_type.is_dir() {
+            copied += copy_dir_excluding(&from, &to, excluded)?;
+        } else if file_type.is_file() {
+            std::fs::copy(&from, &to).map_err(|err| {
+                AppError::new("COPY_FAILED", "Could not copy a project file.")
+                    .with_raw(err.to_string())
+            })?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// Core of the Move helper (no Tauri state): copies the project folder to
+/// `dest_parent/<name>` (skipping build output), re-points the DB record,
+/// and leaves the old folder untouched. Rolls back the copy on failure.
+pub fn relocate_project(
+    db: &Database,
+    project: &Project,
+    dest_parent: &Path,
+) -> Result<Project, AppError> {
+    let source = canonical_clean(Path::new(&project.path)).map_err(|err| {
+        AppError::new("INVALID_PROJECT_ROOT", "Project folder no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+    std::fs::create_dir_all(dest_parent).map_err(|err| {
+        AppError::new("COPY_FAILED", "Could not create the destination folder.")
+            .with_raw(err.to_string())
+    })?;
+    let parent = canonical_clean(dest_parent).map_err(|err| {
+        AppError::new("INVALID_PATH", "Destination folder could not be found.")
+            .with_raw(err.to_string())
+    })?;
+    let folder_name = source
+        .file_name()
+        .map(|n| n.to_os_string())
+        .ok_or_else(|| AppError::new("INVALID_PROJECT_ROOT", "Project folder has no name."))?;
+    let dest = parent.join(&folder_name);
+
+    if dest.starts_with(&source) {
+        return Err(AppError::new(
+            "INVALID_PATH",
+            "Choose a destination outside the project folder.",
+        ));
+    }
+    if dest.exists() {
+        return Err(AppError::new(
+            "ALREADY_EXISTS",
+            format!(
+                "'{}' already exists. Rename or delete it first (nothing was changed).",
+                clean_path_str(&dest.to_string_lossy())
+            ),
+        ));
+    }
+
+    let copy_result = copy_dir_excluding(&source, &dest, MOVE_EXCLUDED_DIRS);
+    if let Err(err) = copy_result {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(err);
+    }
+
+    let new_path = clean_path(&dest).to_string_lossy().into_owned();
+    if let Err(err) = db.update_project_path(&project.id, &new_path) {
+        // Keep the DB consistent: remove the copy we just made.
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(err);
+    }
+
+    Ok(Project {
+        path: new_path,
+        ..project.clone()
     })
 }
 
@@ -696,6 +829,83 @@ mod tests {
             None
         );
         assert_eq!(decode_draft("", r"C:\proj\Main.swift"), None);
+    }
+
+    #[test]
+    fn relocates_project_out_of_onedrive_copying_without_build_output() {
+        let base = std::env::temp_dir().join(format!("wswift_move_{}", Uuid::new_v4()));
+        let onedrive = base.join("OneDrive").join("HelloSwift");
+        std::fs::create_dir_all(onedrive.join("Sources")).unwrap();
+        std::fs::create_dir_all(onedrive.join(".build").join("junk")).unwrap();
+        std::fs::create_dir_all(onedrive.join("xtool")).unwrap();
+        std::fs::write(onedrive.join("Package.swift"), "// pkg").unwrap();
+        std::fs::write(onedrive.join("Sources").join("A.swift"), "print(1)").unwrap();
+        std::fs::write(onedrive.join(".build").join("junk").join("x.o"), "obj").unwrap();
+        std::fs::write(onedrive.join("xtool").join("HelloSwift.ipa"), "ipa").unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let project = Project {
+            id: "p1".into(),
+            name: "HelloSwift".into(),
+            path: onedrive.to_string_lossy().into_owned(),
+            kind: ProjectKind::IosXtool,
+            created_at: 1,
+            last_opened_at: 1,
+            github_repo: None,
+            last_cloud_run_id: None,
+            last_cloud_status: None,
+            last_cloud_minutes: None,
+        };
+        db.insert_project(&project).unwrap();
+
+        let dest_parent = base.join("wswift-projects");
+        let moved = relocate_project(&db, &project, &dest_parent).unwrap();
+        let new_dir = Path::new(&moved.path);
+        assert_eq!(
+            new_dir,
+            crate::services::paths::clean_path(&dest_parent.join("HelloSwift"))
+        );
+        assert!(new_dir.join("Package.swift").is_file());
+        assert!(new_dir.join("Sources").join("A.swift").is_file());
+        assert!(
+            !new_dir.join(".build").exists(),
+            "build output must not be copied"
+        );
+        assert!(
+            !new_dir.join("xtool").exists(),
+            "xtool output must not be copied"
+        );
+        // Old folder is kept untouched.
+        assert!(onedrive.join(".build").join("junk").join("x.o").is_file());
+        assert!(onedrive.join("xtool").join("HelloSwift.ipa").is_file());
+        // DB record re-pointed.
+        assert_eq!(db.get_project("p1").unwrap().unwrap().path, moved.path);
+
+        // Moving a project into its own folder is rejected.
+        let err = relocate_project(&db, &db.get_project("p1").unwrap().unwrap(), &dest_parent)
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_PATH");
+
+        // A different project with the same folder name -> ALREADY_EXISTS,
+        // and the existing destination is left untouched.
+        let other_src = base.join("Elsewhere").join("HelloSwift");
+        std::fs::create_dir_all(&other_src).unwrap();
+        std::fs::write(other_src.join("main.swift"), "x").unwrap();
+        let other = Project {
+            id: "p2".into(),
+            path: other_src.to_string_lossy().into_owned(),
+            ..project.clone()
+        };
+        db.insert_project(&other).unwrap();
+        let err_exists = relocate_project(&db, &other, &dest_parent).unwrap_err();
+        assert_eq!(err_exists.code, "ALREADY_EXISTS");
+        assert!(new_dir.join("Package.swift").is_file());
+
+        // Destination inside the source is rejected.
+        let err2 = relocate_project(&db, &project, &onedrive.join("inside")).unwrap_err();
+        assert_eq!(err2.code, "INVALID_PATH");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

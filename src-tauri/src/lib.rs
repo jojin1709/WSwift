@@ -173,6 +173,7 @@ pub fn run() {
             commands::project::list_projects,
             commands::project::get_active_project_id,
             commands::project::add_project,
+            commands::project::move_project,
             commands::project::remove_project,
             commands::project::set_active_project,
             commands::project::create_project,

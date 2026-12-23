@@ -22,6 +22,8 @@ import {
   type BuildOutcome,
 } from "@/lib/buildNotification";
 import { localIosBuildAvailability, windowsSwiftAvailability } from "@/lib/localBuild";
+import { oneDriveWarning, RECOMMENDED_PROJECTS_DIR } from "@/lib/oneDrive";
+import { ErrorPanel } from "@/components/ErrorPanel";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -46,6 +48,7 @@ import {
   isWindowFocused,
   linkProjectRepo,
   listProjects,
+  moveProject,
   listRunHistory,
   listUsbipdDevices,
   onLocalBuildArtifact,
@@ -204,11 +207,30 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // Pre-build guard: warn (toast + Fix-it panel with Move helper) when the
+  // project folder is inside OneDrive, which can break git/SwiftPM/WSL.
+  const warnIfProjectInOneDrive = useCallback(
+    (project: Project | null) => {
+      if (!project) return;
+      const warning = oneDriveWarning(project.path);
+      if (!warning) return;
+      pushToast({
+        kind: "info",
+        title: "Project is inside OneDrive",
+        message: `Builds can fail from OneDrive locks. Move it to ${RECOMMENDED_PROJECTS_DIR}.`,
+      });
+      setOneDrivePrompt(warning);
+    },
+    [pushToast]
+  );
+
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editorTarget, setEditorTarget] = useState<{ path: string; line: number } | null>(
     null
   );
+  const [oneDrivePrompt, setOneDrivePrompt] = useState<AppError | null>(null);
+  const [movingProject, setMovingProject] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
 
@@ -637,6 +659,33 @@ export function App() {
     }
   }, []);
 
+  // Move helper: copy the project out of OneDrive (build output skipped),
+  // update its record, keep the old folder untouched.
+  const handleMoveProject = useCallback(async () => {
+    if (!activeProjectId) return;
+    setMovingProject(true);
+    try {
+      const moved = await moveProject(activeProjectId, RECOMMENDED_PROJECTS_DIR);
+      setProjects((prev) => prev.map((p) => (p.id === moved.id ? moved : p)));
+      setOneDrivePrompt(null);
+      pushToast({
+        kind: "success",
+        title: "Project moved",
+        message: `Now at ${moved.path}. The old folder was left untouched.`,
+        actionLabel: "Open folder",
+        onAction: () => void handleOpenFolder(moved.id),
+      });
+    } catch (err) {
+      pushToast({
+        kind: "error",
+        title: "Move failed",
+        message: formatAppError(err, "Could not move the project."),
+      });
+    } finally {
+      setMovingProject(false);
+    }
+  }, [activeProjectId, handleOpenFolder, pushToast]);
+
   // Local iOS build finished: the backend copied the IPA to build\local.
   useEffect(() => {
     let active = true;
@@ -727,8 +776,10 @@ export function App() {
     const startedAtMs = Date.now();
     let lastHtmlUrl: string | null = null;
     let lastSteps: CloudRunStatus["steps"] = [];
-    const projectName =
-      projects.find((p) => p.id === activeProjectId)?.name ?? "project";
+    const activeProjectForBuild =
+      projects.find((p) => p.id === activeProjectId) ?? null;
+    warnIfProjectInOneDrive(activeProjectForBuild);
+    const projectName = activeProjectForBuild?.name ?? "project";
     try {
       await recordRunStart({
         id: historyId,
@@ -918,7 +969,15 @@ export function App() {
       setCloudBuilding(false);
       void refreshRunHistory();
     }
-  }, [activeProjectId, appendLogRun, handleOpenFolder, pushToast, projects, refreshRunHistory]);
+  }, [
+    activeProjectId,
+    appendLogRun,
+    handleOpenFolder,
+    pushToast,
+    projects,
+    refreshRunHistory,
+    warnIfProjectInOneDrive,
+  ]);
 
   const handleCancelCloudBuild = useCallback(async () => {
     cloudCancelRequestedRef.current = true;
@@ -977,13 +1036,16 @@ export function App() {
 
   const handleLocalIosBuild = useCallback(() => {
     if (!activeProjectId) return;
+    warnIfProjectInOneDrive(
+      projects.find((p) => p.id === activeProjectId) ?? null
+    );
     setLogsOpen(true);
     void startRun({
       kind: { kind: "XtoolBuild", projectId: activeProjectId },
       projectId: activeProjectId,
       historyKind: "build",
     });
-  }, [activeProjectId, startRun]);
+  }, [activeProjectId, projects, startRun, warnIfProjectInOneDrive]);
 
   const handleWindowsRun = useCallback(() => {
     if (!activeProjectId) return;
@@ -1189,6 +1251,29 @@ export function App() {
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <main className="min-h-0 flex-1 overflow-auto p-6">
+            {oneDrivePrompt && (
+              <div className="mb-5 flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <ErrorPanel
+                    error={oneDrivePrompt}
+                    action={{
+                      label: "Move project",
+                      onClick: () => void handleMoveProject(),
+                      busy: movingProject,
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOneDrivePrompt(null)}
+                  aria-label="Dismiss OneDrive warning"
+                  className="rounded p-1 text-[var(--color-muted)] hover:bg-white/10 hover:text-[var(--color-text)]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {showSetupBanner && (
               <div
                 role="status"
