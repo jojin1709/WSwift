@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Editor, { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import { Save, FileCode2, Loader2, RefreshCw } from "lucide-react";
@@ -22,6 +22,12 @@ interface QuickEditorProps {
   project: Project | null;
   fontSize?: number;
   wordWrap?: boolean;
+  /** Request from the Problems list: open this file and reveal the line. */
+  openRequest?: { path: string; line: number } | null;
+}
+
+function normalizePath(path: string): string {
+  return path.replace(/\//g, "\\").toLowerCase();
 }
 
 function languageForFile(name: string): string {
@@ -33,7 +39,12 @@ function languageForFile(name: string): string {
   return "plaintext";
 }
 
-export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickEditorProps) {
+export function QuickEditor({
+  project,
+  fontSize = 13,
+  wordWrap = false,
+  openRequest,
+}: QuickEditorProps) {
   const [files, setFiles] = useState<ProjectFileEntry[]>([]);
   const [selectedFile, setSelectedFile] = useState<ProjectFileEntry | null>(null);
   const [content, setContent] = useState("");
@@ -42,6 +53,8 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftRestoreContent, setDraftRestoreContent] = useState<string | null>(null);
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const pendingRevealLineRef = useRef<number | null>(null);
 
   const isDirty = selectedFile !== null && content !== savedContent;
 
@@ -134,6 +147,32 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
       setSaving(false);
     }
   }, [project, selectedFile, content, saving]);
+
+  // Problems list -> open the requested file and reveal its line.
+  useEffect(() => {
+    if (!openRequest) return;
+    const entry = files.find(
+      (f) => normalizePath(f.path) === normalizePath(openRequest.path)
+    );
+    if (!entry) {
+      setError(`File from the problem list isn't in this project: ${openRequest.path}`);
+      return;
+    }
+    pendingRevealLineRef.current = openRequest.line;
+    void handleOpenFile(entry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest, files]);
+
+  // Reveal the pending line once the file content is loaded into Monaco.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const line = pendingRevealLineRef.current;
+    if (!editor || line === null) return;
+    pendingRevealLineRef.current = null;
+    editor.revealLineInCenter(line);
+    editor.setPosition({ lineNumber: line, column: 1 });
+    editor.focus();
+  }, [content, selectedFile]);
 
   // Crash safety: autosave a dirty draft to the app-data drafts folder
   // (never into the project) a few seconds after the last edit.
@@ -287,6 +326,9 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
               language={languageForFile(selectedFile.name)}
               theme="vs-dark"
               value={content}
+              onMount={(editor) => {
+                editorRef.current = editor;
+              }}
               onChange={(value) => setContent(value ?? "")}
               options={{
                 fontFamily:

@@ -1,0 +1,24 @@
+# Verbatim excerpts from a real manual run (2026-12-23, xtool 1.26.0, Swift 6.4.4, WSL Ubuntu-24.04)
+# on C:\Users\jojin\OneDrive\Pictures\wswift-projects\HelloSwift (Xcode_27.3 SDK).
+# Attempt 1 (failed on an OneDrive file lock):
+[Computing dependencies]
+[Constructing description]
+[Pre-planning 1%/7]
+[Planning deferred tasks]
+[93%/98] HelloSwift-App-product
+error: SwiftCompile normal arm64 /mnt/c/Users/jojin/OneDrive/Pictures/wswift-projects/HelloSwift/Sources/HelloSwift/HelloSwiftApp.swift failed with a nonzero exit code. Command line:     cd /mnt/c/Users/jojin/OneDrive/Pictures/wswift-projects/HelloSwift/xtool
+    builtin-SwiftPerFileCompile HelloSwiftApp.swift
+<unknown>:0: error: writing index record file: failed to rename '/mnt/c/Users/jojin/OneDrive/Pictures/wswift-projects/HelloSwift/.build/out/v5/records/XY/arm64e-apple-ios.swiftinterface-2CNHUS86DXUXY-temp-f1bfc0c4' to '/mnt/c/Users/jojin/OneDrive/Pictures/wswift-projects/HelloSwift/.build/out/v5/records/XY/arm64e-apple-ios.swiftinterface-2CNHUS86DXUXY': Permission denied
+error: Build failed
+Error: exited(1)
+# Attempt 2 after clearing .build/out/v5/records (succeeded):
+swift: Swift version 6.4.4 (swift-6.4.4-RELEASE)
+xtool: xtool 1.26.0
+Planning...
+Building for debugging...
+[Using on-disk description]
+[8%/10] HelloSwift-App-product
+Build complete! (23.06 secs)
+
+Packaging...
+Wrote to /mnt/c/Users/jojin/OneDrive/Pictures/wswift-projects/HelloSwift/xtool/HelloSwift.ipa

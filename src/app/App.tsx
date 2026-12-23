@@ -206,6 +206,9 @@ export function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<{ path: string; line: number } | null>(
+    null
+  );
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
 
@@ -1276,6 +1279,7 @@ export function App() {
                   project={activeProject}
                   fontSize={appSettings.editorFontSize}
                   wordWrap={appSettings.editorWordWrap}
+                  openRequest={editorTarget}
                 />
               </Suspense>
             )}
@@ -1363,6 +1367,10 @@ export function App() {
               onCancelRun={(id) => void cancelRun(id)}
               getRunText={getRunText}
               subscribe={subscribe}
+              onOpenProblem={(problem) => {
+                setEditorTarget({ path: problem.file, line: problem.line });
+                setActivePage("editor");
+              }}
             />
           </Suspense>
         </div>

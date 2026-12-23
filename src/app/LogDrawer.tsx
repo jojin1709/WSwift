@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import {
@@ -21,6 +21,12 @@ import {
   type RunStreamSubscriber,
 } from "@/hooks/useRun";
 import { ErrorPanel } from "@/components/ErrorPanel";
+import {
+  isOpenableProblem,
+  parseSwiftDiagnostics,
+  problemLocationLabel,
+  type SwiftProblem,
+} from "@/lib/swiftDiagnostics";
 
 interface LogDrawerProps {
   open: boolean;
@@ -34,6 +40,7 @@ interface LogDrawerProps {
   onCancelRun: (runId: string) => void;
   getRunText: (runId: string) => string;
   subscribe: (subscriber: RunStreamSubscriber) => () => void;
+  onOpenProblem?: (problem: SwiftProblem) => void;
 }
 
 const MIN_HEIGHT = 120;
@@ -95,6 +102,7 @@ export function LogDrawer({
   onCancelRun,
   getRunText,
   subscribe,
+  onOpenProblem,
 }: LogDrawerProps) {
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [wrap, setWrap] = useState(true);
@@ -298,6 +306,12 @@ export function LogDrawer({
 
   const isActiveRunning = activeRun?.status === "running";
 
+  // Swift compiler diagnostics from the active run's log -> Problems list.
+  const problems = useMemo(
+    () => (activeRun ? parseSwiftDiagnostics(getRunText(activeRun.runId)) : []),
+    [activeRun, getRunText]
+  );
+
   useEffect(() => {
     if (!isActiveRunning) return;
     setNow(Date.now());
@@ -487,6 +501,46 @@ export function LogDrawer({
             wrap ? "" : "wswift-xterm-nowrap"
           }`}
         />
+      )}
+
+      {/* Problems list below the log (Swift diagnostics, clickable) */}
+      {open && problems.length > 0 && (
+        <div className="max-h-28 shrink-0 overflow-y-auto border-t border-[var(--color-border)] px-3 py-1.5">
+          <p className="text-[10px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+            Problems ({problems.length})
+          </p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {problems.map((problem, idx) => {
+              const openable = isOpenableProblem(problem) && onOpenProblem !== undefined;
+              return (
+                <li key={`${problem.file}-${problem.line}-${idx}`}>
+                  <button
+                    type="button"
+                    disabled={!openable}
+                    onClick={() => onOpenProblem?.(problem)}
+                    title={openable ? "Open in the Quick editor" : problem.file}
+                    className={`flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-[11px] ${
+                      openable
+                        ? "hover:bg-[var(--color-surface-hover)]"
+                        : "cursor-default opacity-70"
+                    }`}
+                  >
+                    <span
+                      className={`shrink-0 font-mono ${
+                        problem.severity === "error"
+                          ? "text-[var(--color-error)]"
+                          : "text-[var(--color-warn)]"
+                      }`}
+                    >
+                      {problemLocationLabel(problem)}
+                    </span>
+                    <span className="truncate text-[var(--color-text)]">{problem.message}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

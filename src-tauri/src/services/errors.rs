@@ -465,6 +465,24 @@ mod tests {
     }
 
     #[test]
+    fn translates_real_xtool_build_output_fixture() {
+        // Verbatim excerpt of a real `xtool dev build --ipa` run (see the
+        // fixture header): the OneDrive index-record write was denied.
+        let sample = include_str!("../../../src/lib/fixtures/xtool-build-output.txt");
+        let t = translate_error(&err(
+            "RUN_FAILED",
+            "xtool dev build --ipa failed (exit code 1)",
+            Some(sample),
+        ));
+        assert!(
+            t.title.to_ascii_lowercase().contains("permission"),
+            "{}",
+            t.title
+        );
+        assert!(t.raw.unwrap_or_default().contains("HelloSwift.ipa"));
+    }
+
+    #[test]
     fn translates_checksum_mismatch() {
         let t = translate_error(&err(
             "RUN_FAILED",
