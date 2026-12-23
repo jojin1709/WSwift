@@ -1083,6 +1083,16 @@ export function App() {
     });
   }, [activeProjectId, projects, startRun, warnIfProjectInOneDrive]);
 
+  const handleWindowsBuild = useCallback(() => {
+    if (!activeProjectId) return;
+    setLogsOpen(true);
+    void startRun({
+      kind: { kind: "SwiftBuild", projectId: activeProjectId },
+      projectId: activeProjectId,
+      historyKind: "run",
+    });
+  }, [activeProjectId, startRun]);
+
   const handleWindowsRun = useCallback(() => {
     if (!activeProjectId) return;
     setLogsOpen(true);
@@ -1573,6 +1583,7 @@ export function App() {
                 localBuildEnabled={localBuildAvailability.enabled}
                 localBuildReason={localBuildAvailability.reason}
                 onRunWindows={handleWindowsRun}
+                onBuildWindows={handleWindowsBuild}
                 windowsSwiftEnabled={windowsSwift.enabled}
                 windowsSwiftReason={windowsSwift.reason}
                 onPreviewCloud={() => {

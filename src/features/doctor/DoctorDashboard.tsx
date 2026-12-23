@@ -15,6 +15,7 @@ import {
   Cloud,
   Smartphone,
   Camera,
+  Hammer,
 } from "lucide-react";
 import type {
   DoctorCheckResult,
@@ -45,6 +46,7 @@ interface DoctorDashboardProps {
   localBuildEnabled: boolean;
   localBuildReason: string | null;
   onRunWindows: () => void;
+  onBuildWindows: () => void;
   windowsSwiftEnabled: boolean;
   windowsSwiftReason: string | null;
   onPreviewCloud: () => void;
@@ -142,6 +144,7 @@ export function DoctorDashboard({
   localBuildEnabled,
   localBuildReason,
   onRunWindows,
+  onBuildWindows,
   windowsSwiftEnabled,
   windowsSwiftReason,
   onPreviewCloud,
@@ -284,16 +287,28 @@ export function DoctorDashboard({
             <span>Quick editor</span>
           </button>
           {windowsSwiftEnabled ? (
-            <button
-              type="button"
-              disabled={!activeProject}
-              onClick={onRunWindows}
-              title="swift run in the project folder (plain Swift packages / Win32 only)"
-              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Run on Windows</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={!activeProject}
+                onClick={onBuildWindows}
+                title="swift build in the project folder (plain Swift packages / Win32 only)"
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+              >
+                <Hammer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Build on Windows</span>
+              </button>
+              <button
+                type="button"
+                disabled={!activeProject}
+                onClick={onRunWindows}
+                title="swift run in the project folder (plain Swift packages / Win32 only)"
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Run on Windows</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
