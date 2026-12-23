@@ -60,7 +60,10 @@ pub fn finish_run_history(
         now_unix_secs(),
         request.url.as_deref(),
         request.log_text.as_deref(),
-    )
+    )?;
+    // Keep history (and its stored logs) bounded: 30 days / 200 runs.
+    let _ = db.prune_run_history();
+    Ok(())
 }
 
 /// Lists persisted run history (newest first), with optional kind/status/project filters.

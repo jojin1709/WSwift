@@ -47,6 +47,16 @@ fn http_client() -> Result<Client, AppError> {
         })
 }
 
+/// Best-effort peek at the saved GitHub token for redaction purposes
+/// (e.g. scrubbing streamed run logs before persisting them). Never
+/// returns the token to callers that would expose it; used only to
+/// *remove* it from text via `redact_secrets`.
+pub(crate) fn peek_github_token() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+}
+
 fn read_token_from_keyring() -> Result<String, AppError> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|err| {
         AppError::new(

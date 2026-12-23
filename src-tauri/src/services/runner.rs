@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -19,7 +20,7 @@ use crate::commands::wsl::{
 use crate::models::{
     AppError, RunExitEvent, RunKind, RunLogEvent, StartRunRequest, StartRunResponse, StreamKind,
 };
-use crate::services::db::Database;
+use crate::services::db::{now_unix_secs, Database};
 
 /// Windows creation flag to avoid flashing a console window.
 #[cfg(windows)]
@@ -268,6 +269,18 @@ pub const MAX_LOG_LINES_PER_RUN: usize = 5000;
 /// in capped pieces instead of buffering one endless line (M5 fix).
 pub const MAX_LINE_CHARS: usize = 16_384;
 
+/// Lines persisted per run in the runs table (Phase 6d quick win 1):
+/// the last 2000 lines, redacted, so past runs opened from Build history
+/// show their log instead of "No detailed log was saved".
+pub const MAX_PERSISTED_LOG_LINES: usize = 2000;
+
+pub fn push_log_line(buf: &mut VecDeque<String>, line: String) {
+    if buf.len() >= MAX_PERSISTED_LOG_LINES {
+        buf.pop_front();
+    }
+    buf.push_back(line);
+}
+
 #[derive(Debug)]
 pub struct StreamLineDecoder {
     is_wsl: bool,
@@ -414,12 +427,16 @@ async fn pump_stream<R: AsyncRead + Unpin>(
 #[derive(Clone, Default)]
 pub struct ProcessRunner {
     active_runs: Arc<DashMap<String, ActiveRun>>,
+    /// Last ≤2000 log lines per in-flight run, persisted (redacted) to the
+    /// runs table when the run exits so Build history can reopen them.
+    log_buffers: Arc<DashMap<String, VecDeque<String>>>,
 }
 
 impl ProcessRunner {
     pub fn new() -> Self {
         Self {
             active_runs: Arc::new(DashMap::new()),
+            log_buffers: Arc::new(DashMap::new()),
         }
     }
 
@@ -448,9 +465,21 @@ impl ProcessRunner {
             }
             _ => None,
         };
-        if let Some(project_id) = project_id_for_kind {
-            spec.cwd = Some(resolve_project_cwd(db, &project_id)?);
+        if let Some(project_id) = &project_id_for_kind {
+            spec.cwd = Some(resolve_project_cwd(db, project_id)?);
         }
+
+        // Record the run in history up-front (the frontend's matching
+        // record call is idempotent) so its log can be attached on exit
+        // even for very short-lived runs.
+        let history_project_id = request.project_id.clone().or(project_id_for_kind);
+        let _ = db.insert_run(
+            &run_id,
+            history_project_id.as_deref(),
+            request.history_kind.as_deref().unwrap_or("run"),
+            &label,
+            now_unix_secs(),
+        );
 
         let executable_path = resolve_executable_path(&program);
         let mut cmd = Command::new(&executable_path);
@@ -477,6 +506,7 @@ impl ProcessRunner {
 
         let pid = child.id();
         self.active_runs.insert(run_id.clone(), ActiveRun { pid });
+        self.log_buffers.insert(run_id.clone(), VecDeque::new());
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -497,7 +527,13 @@ impl ProcessRunner {
 
         let batcher_app = app.clone();
         let batcher_run_id = run_id.clone();
-        let batcher_task = tokio::spawn(run_batcher(batcher_app, batcher_run_id, rx));
+        let log_buffers = Arc::clone(&self.log_buffers);
+        let batcher_task = tokio::spawn(run_batcher(
+            batcher_app,
+            batcher_run_id,
+            rx,
+            Arc::clone(&log_buffers),
+        ));
 
         let active_runs = Arc::clone(&self.active_runs);
         let waiter_run_id = run_id.clone();
@@ -511,6 +547,24 @@ impl ProcessRunner {
                 let _ = task.await;
             }
             let _ = batcher_task.await;
+
+            // Persist the captured log (redacted) before emitting exit, so
+            // the frontend's finish call (log_text = COALESCE) keeps it.
+            if let Some((_, buf)) = log_buffers.remove(&waiter_run_id) {
+                if !buf.is_empty() {
+                    if let Some(db) = app.try_state::<Database>() {
+                        let joined: Vec<String> = buf.into_iter().collect();
+                        let joined = joined.join("\n");
+                        let token = crate::commands::github::peek_github_token();
+                        let redacted = crate::commands::github::redact_secrets(
+                            &joined,
+                            token.as_deref(),
+                            None,
+                        );
+                        let _ = db.set_run_log_text(&waiter_run_id, &redacted);
+                    }
+                }
+            }
 
             active_runs.remove(&waiter_run_id);
 
@@ -540,7 +594,12 @@ impl ProcessRunner {
     }
 }
 
-async fn run_batcher(app: AppHandle, run_id: String, mut rx: mpsc::Receiver<StreamLine>) {
+async fn run_batcher(
+    app: AppHandle,
+    run_id: String,
+    mut rx: mpsc::Receiver<StreamLine>,
+    log_buffers: Arc<DashMap<String, VecDeque<String>>>,
+) {
     let mut stdout_buf: Vec<String> = Vec::with_capacity(BATCH_MAX_LINES);
     let mut stderr_buf: Vec<String> = Vec::with_capacity(BATCH_MAX_LINES);
 
@@ -557,6 +616,11 @@ async fn run_batcher(app: AppHandle, run_id: String, mut rx: mpsc::Receiver<Stre
             maybe_line = rx.recv() => {
                 match maybe_line {
                     Some(StreamLine { stream, line }) => {
+                        // Capture for persistence (last 2000 lines, capped
+                        // independently of the forwarding truncation below).
+                        if let Some(mut buf) = log_buffers.get_mut(&run_id) {
+                            push_log_line(&mut buf, line.clone());
+                        }
                         if forwarded >= MAX_LOG_LINES_PER_RUN {
                             if !truncation_notice_sent {
                                 truncation_notice_sent = true;
@@ -912,6 +976,22 @@ mod tests {
         assert_eq!(
             lines.iter().map(|l| l.len()).sum::<usize>(),
             MAX_LINE_CHARS * 2 + 10
+        );
+    }
+
+    #[test]
+    fn persisted_log_buffer_keeps_last_2000_lines() {
+        use super::{push_log_line, MAX_PERSISTED_LOG_LINES};
+        use std::collections::VecDeque;
+        let mut buf: VecDeque<String> = VecDeque::new();
+        for i in 0..(MAX_PERSISTED_LOG_LINES + 25) {
+            push_log_line(&mut buf, format!("line-{i}"));
+        }
+        assert_eq!(buf.len(), MAX_PERSISTED_LOG_LINES);
+        assert_eq!(buf.front().unwrap(), "line-25");
+        assert_eq!(
+            buf.back().unwrap(),
+            &format!("line-{}", MAX_PERSISTED_LOG_LINES + 24)
         );
     }
 

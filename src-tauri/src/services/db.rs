@@ -172,7 +172,39 @@ impl Database {
             }
         }
 
+        // Prune run history on startup: older than 30 days, or beyond the
+        // newest 200 runs (their log_text goes with the row).
+        let _ = prune_run_history_conn(&conn, now_unix_secs());
+
         Ok(())
+    }
+
+    /// Stores (redacted, already capped by the caller) log text for a run
+    /// without touching its status — used by the process runner when a
+    /// streamed run exits, before the frontend records the final status.
+    pub fn set_run_log_text(&self, id: &str, log_text: &str) -> Result<(), AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        conn.execute(
+            "UPDATE runs SET log_text = ?2 WHERE id = ?1",
+            params![id, log_text],
+        )
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not save run log.").with_raw(err.to_string())
+        })?;
+        Ok(())
+    }
+
+    /// Deletes runs older than 30 days and all but the newest 200 runs.
+    /// Returns the number of rows deleted.
+    pub fn prune_run_history(&self) -> Result<usize, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::new("DB_LOCK", "Database lock was poisoned."))?;
+        prune_run_history_conn(&conn, now_unix_secs())
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, AppError> {
@@ -508,6 +540,33 @@ impl Database {
     }
 }
 
+/// Pruning rules for run history (logs included): keep at most the newest
+/// [`MAX_RUN_HISTORY_ROWS`] runs and nothing older than 30 days.
+pub const MAX_RUN_HISTORY_ROWS: usize = 200;
+pub const RUN_HISTORY_MAX_AGE_SECS: i64 = 30 * 24 * 60 * 60;
+
+fn prune_run_history_conn(conn: &Connection, now_secs: i64) -> Result<usize, AppError> {
+    let cutoff = now_secs.saturating_sub(RUN_HISTORY_MAX_AGE_SECS);
+    let by_age = conn
+        .execute("DELETE FROM runs WHERE started_at < ?1", params![cutoff])
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not prune old run history.")
+                .with_raw(err.to_string())
+        })?;
+    let by_count = conn
+        .execute(
+            "DELETE FROM runs WHERE id NOT IN (
+                SELECT id FROM runs ORDER BY started_at DESC, id DESC LIMIT ?1
+             )",
+            params![MAX_RUN_HISTORY_ROWS as i64],
+        )
+        .map_err(|err| {
+            AppError::new("DB_WRITE_FAILED", "Could not prune run history.")
+                .with_raw(err.to_string())
+        })?;
+    Ok(by_age + by_count)
+}
+
 fn map_project_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     let kind_str: String = row.get(3)?;
     Ok(Project {
@@ -642,6 +701,58 @@ mod tests {
 
         // Limit is honored.
         assert_eq!(db.list_runs(None, None, None, 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn set_run_log_text_and_prune_old_or_excess_runs() {
+        let db = Database::open_in_memory().unwrap();
+        let now = 100 * RUN_HISTORY_MAX_AGE_SECS;
+
+        // One run that will be too old, plus 205 recent runs.
+        db.insert_run(
+            "old",
+            None,
+            "run",
+            "old run",
+            now - RUN_HISTORY_MAX_AGE_SECS - 1,
+        )
+        .unwrap();
+        for i in 0..205 {
+            db.insert_run(
+                &format!("r{i:03}"),
+                None,
+                "run",
+                &format!("run {i}"),
+                now - 1000 + i,
+            )
+            .unwrap();
+        }
+        db.set_run_log_text("r204", "line one\nline two").unwrap();
+        let kept = db
+            .list_runs(None, None, None, 500)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == "r204")
+            .unwrap();
+        assert_eq!(kept.log_text.as_deref(), Some("line one\nline two"));
+
+        let deleted = prune_run_history_conn(&db.conn.lock().unwrap(), now).unwrap();
+        // 1 too-old + 5 beyond the newest 200.
+        assert_eq!(deleted, 6);
+        let remaining = db.list_runs(None, None, None, 500).unwrap();
+        assert_eq!(remaining.len(), 200);
+        assert!(remaining.iter().all(|r| r.id != "old"));
+        assert!(remaining.iter().any(|r| r.id == "r204"));
+        // The newest survivor kept its stored log.
+        assert_eq!(
+            remaining
+                .iter()
+                .find(|r| r.id == "r204")
+                .unwrap()
+                .log_text
+                .as_deref(),
+            Some("line one\nline two")
+        );
     }
 
     #[test]
