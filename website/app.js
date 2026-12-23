@@ -47,7 +47,7 @@
   // Section content reveals on scroll (each section once).
   gsap.utils.toArray(".section").forEach((section) => {
     const items = section.querySelectorAll(
-      "h2, .section-sub, .card, .checks li, .docs-links a, .cost-note"
+      "h2, .section-sub, .card, .media-card, .checks li, .docs-links a, .cost-note, .media-note"
     );
     if (items.length === 0) return;
     gsap.from(items, {

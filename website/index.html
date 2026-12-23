@@ -20,6 +20,7 @@
       </a>
       <nav class="nav" aria-label="Sections">
         <a href="#features">Features</a>
+        <a href="#see-it">Screenshots</a>
         <a href="#reality-checks">Reality Checks</a>
         <a href="#cloud-mac">Cloud Mac</a>
         <a href="#security">Security</a>
@@ -113,12 +114,6 @@
                   <div class="mock-log-line">Wrote to xtool/HelloSwift.ipa</div>
                 </div>
               </div>
-              <div class="window-phone">
-                <div class="phone-screen">
-                  <div class="phone-globe">🌐</div>
-                  <div class="phone-text">Hello, world!</div>
-                </div>
-              </div>
             </div>
           </div>
           <div class="floor-grid" aria-hidden="true"></div>
@@ -131,6 +126,49 @@
           <div class="hero-card"><span class="hero-card-icon">≡</span> 11 Parallel Health Checks</div>
           <div class="hero-card"><span class="hero-card-icon">▤</span> Zero Mac Hardware Required</div>
         </div>
+      </section>
+
+      <section id="see-it" class="section">
+        <h2>See it running</h2>
+        <p class="section-sub">
+          Real output from WSwift's Cloud Preview: HelloSwift built for the iPhone
+          Simulator on a GitHub macOS runner, launched, and captured automatically.
+        </p>
+        <div class="media-grid">
+          <figure class="media-card">
+            <div class="media-frame">
+              <img
+                src="assets/simulator-screenshot.png"
+                alt="HelloSwift app running in the iPhone Simulator: a globe icon above the text Hello, world!"
+                width="1206"
+                height="2622"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+            <figcaption>Simulator screenshot · 1206×2622</figcaption>
+          </figure>
+          <figure class="media-card">
+            <div class="media-frame">
+              <video
+                controls
+                preload="metadata"
+                poster="assets/simulator-screenshot.png"
+                width="1206"
+                height="2622"
+                aria-label="Ten second screen recording of HelloSwift in the iPhone Simulator"
+              >
+                <source src="assets/simulator-demo.mp4" type="video/mp4" />
+                Your browser can't play this video.
+              </video>
+            </div>
+            <figcaption>10-second screen recording · MP4</figcaption>
+          </figure>
+        </div>
+        <p class="media-note">
+          Captured by the Cloud Preview workflow (<code>simulator-preview</code> artifact).
+          The preview is a screenshot and video, not an interactive simulator.
+        </p>
       </section>
 
       <section id="features" class="section">

@@ -591,6 +591,55 @@ kbd {
   color: var(--amber);
 }
 
+/* Real captures: simulator screenshot + demo video */
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.media-card {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.media-frame {
+  display: flex;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.media-frame img,
+.media-frame video {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.media-card figcaption {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.media-note {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
 .docs-links {
   display: flex;
   flex-wrap: wrap;
@@ -634,6 +683,26 @@ kbd {
 
 .footer-links a:hover {
   color: var(--text);
+}
+
+/* Accessibility: visible focus + reduced motion (matches app.js bail-out). */
+a:focus-visible,
+button:focus-visible,
+video:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media (max-width: 760px) {
