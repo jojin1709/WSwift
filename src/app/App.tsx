@@ -21,7 +21,7 @@ import {
   shouldNotifyBuildFinished,
   type BuildOutcome,
 } from "@/lib/buildNotification";
-import { localIosBuildAvailability } from "@/lib/localBuild";
+import { localIosBuildAvailability, windowsSwiftAvailability } from "@/lib/localBuild";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -985,6 +985,16 @@ export function App() {
     });
   }, [activeProjectId, startRun]);
 
+  const handleWindowsRun = useCallback(() => {
+    if (!activeProjectId) return;
+    setLogsOpen(true);
+    void startRun({
+      kind: { kind: "SwiftRun", projectId: activeProjectId },
+      projectId: activeProjectId,
+      historyKind: "run",
+    });
+  }, [activeProjectId, startRun]);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
@@ -1044,6 +1054,7 @@ export function App() {
     checks,
     activeProject !== null
   );
+  const windowsSwift = windowsSwiftAvailability(checks, activeProject !== null);
 
   const requiredFailures = checks.filter(
     (c) => !OPTIONAL_CHECK_IDS.has(c.id) && c.status !== "ok"
@@ -1233,6 +1244,9 @@ export function App() {
                 onBuildLocalIos={handleLocalIosBuild}
                 localBuildEnabled={localBuildAvailability.enabled}
                 localBuildReason={localBuildAvailability.reason}
+                onRunWindows={handleWindowsRun}
+                windowsSwiftEnabled={windowsSwift.enabled}
+                windowsSwiftReason={windowsSwift.reason}
                 onRecheckAll={() => void handleRecheckAll()}
                 onRecheckOne={(id) => void handleRecheckOne(id)}
                 onOpenWizard={handleOpenWizard}

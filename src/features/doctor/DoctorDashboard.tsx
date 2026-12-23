@@ -43,6 +43,9 @@ interface DoctorDashboardProps {
   onBuildLocalIos: () => void;
   localBuildEnabled: boolean;
   localBuildReason: string | null;
+  onRunWindows: () => void;
+  windowsSwiftEnabled: boolean;
+  windowsSwiftReason: string | null;
   onRecheckAll: () => void;
   onRecheckOne: (id: string) => void;
   onOpenWizard: (initialStep?: number) => void;
@@ -133,6 +136,9 @@ export function DoctorDashboard({
   onBuildLocalIos,
   localBuildEnabled,
   localBuildReason,
+  onRunWindows,
+  windowsSwiftEnabled,
+  windowsSwiftReason,
   onRecheckAll,
   onRecheckOne,
   onOpenWizard,
@@ -268,6 +274,28 @@ export function DoctorDashboard({
             <Code2 className="h-3.5 w-3.5 text-[var(--color-amber)]" aria-hidden="true" />
             <span>Quick editor</span>
           </button>
+          {windowsSwiftEnabled ? (
+            <button
+              type="button"
+              disabled={!activeProject}
+              onClick={onRunWindows}
+              title="swift run in the project folder (plain Swift packages / Win32 only)"
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Run on Windows</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void onOpenUrl("https://www.swift.org/install/windows/")}
+              title={windowsSwiftReason ?? undefined}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Install Swift for Windows</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={!localBuildEnabled}
