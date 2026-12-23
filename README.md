@@ -217,7 +217,30 @@ WSwift's Error Translator turns raw tool output into plain English plus fix step
 | “Permission denied” | UAC not accepted, or a file is locked by OneDrive sync | Accept the UAC prompt; move the project to `C:\wswift-projects` |
 | Something crashed | Rust panics go to `<app-data>/logs/panic.log`; UI crashes show a “Something broke” screen | Settings → **Open logs folder**; use **Copy details** on the crash screen and include it in your bug report |
 
-Screenshots live in [`docs/screenshots/`](docs/screenshots/) (placeholder for now — contributions welcome).
+---
+
+## Screenshots
+
+> Screenshot files are added later (contributions welcome). They live in
+> [`docs/screenshots/`](docs/screenshots/) with these exact names. The image
+> references are kept in an HTML comment until the files exist, so the README
+> never shows broken images:
+>
+> <!--
+> ![WSwift dashboard](docs/screenshots/dashboard.png)
+> ![Environment Doctor](docs/screenshots/doctor.png)
+> ![Projects](docs/screenshots/projects.png)
+> ![Cloud Mac build](docs/screenshots/cloud-build.png)
+> ![Build history](docs/screenshots/history.png)
+> -->
+
+| File | Shows |
+| --- | --- |
+| `dashboard.png` | Dashboard: hero strip, Environment Doctor health bar, activity feed |
+| `doctor.png` | Doctor card grid with a failing check and its Fix-it panel |
+| `projects.png` | Projects page with a registered SwiftPM project |
+| `cloud-build.png` | Cloud Mac build running on GitHub Actions with live steps |
+| `history.png` | Build history with filters and stored run logs |
 
 ---
 
