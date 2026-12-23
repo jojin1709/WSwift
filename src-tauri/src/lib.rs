@@ -107,6 +107,34 @@ pub fn run() {
 
 #[cfg(test)]
 mod capability_tests {
+    /// Release versioning (Phase 6d step 1): package.json, Cargo.toml and
+    /// tauri.conf.json must all carry the same version, matching the
+    /// `CARGO_PKG_VERSION` that Settings → About displays via `get_app_info`.
+    #[test]
+    fn version_is_consistent_across_manifests() {
+        let pkg: serde_json::Value =
+            serde_json::from_str(include_str!("../../package.json")).unwrap();
+        let tauri_conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let cargo_toml = include_str!("../Cargo.toml");
+
+        let pkg_version = pkg["version"].as_str().expect("package.json version");
+        let tauri_version = tauri_conf["version"].as_str().expect("tauri.conf version");
+        assert_eq!(
+            pkg_version, tauri_version,
+            "package.json/tauri.conf version drift"
+        );
+        assert_eq!(
+            pkg_version,
+            env!("CARGO_PKG_VERSION"),
+            "Cargo.toml version drift (Settings About shows CARGO_PKG_VERSION)"
+        );
+        assert!(
+            cargo_toml.contains(&format!("version = \"{pkg_version}\"")),
+            "Cargo.toml must declare version = \"{pkg_version}\""
+        );
+    }
+
     /// The opener capability must enumerate exact hosts only — no `https://*`
     /// or other wildcard URL scopes (security review H2).
     #[test]
