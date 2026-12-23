@@ -12,6 +12,7 @@ import { BuildPage } from "@/features/build/BuildPage";
 import { CommandPalette } from "@/features/palette/CommandPalette";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
+import { PreviewPage } from "@/features/preview/PreviewPage";
 import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
@@ -21,7 +22,11 @@ import {
   shouldNotifyBuildFinished,
   type BuildOutcome,
 } from "@/lib/buildNotification";
-import { localIosBuildAvailability, windowsSwiftAvailability } from "@/lib/localBuild";
+import {
+  cloudPreviewAvailability,
+  localIosBuildAvailability,
+  windowsSwiftAvailability,
+} from "@/lib/localBuild";
 import { oneDriveWarning, RECOMMENDED_PROJECTS_DIR } from "@/lib/oneDrive";
 import { ErrorPanel } from "@/components/ErrorPanel";
 import { useShortcuts } from "@/hooks/useShortcuts";
@@ -35,7 +40,9 @@ import {
   createWslUser,
   deleteGithubToken,
   dispatchCloudBuild,
+  dispatchPreviewBuild,
   downloadCloudArtifact,
+  downloadPreviewArtifact,
   finishRunHistory,
   formatAppError,
   getActiveProjectId,
@@ -43,6 +50,7 @@ import {
   getGithubAuthStatus,
   getTargetWslDistro,
   getTargetWslUser,
+  injectPreviewWorkflowAndPush,
   injectWorkflowAndPush,
   isAppError,
   isWindowFocused,
@@ -58,6 +66,7 @@ import {
   openProjectFolder,
   pickXcodeXip,
   pollCloudRun,
+  pollPreviewRun,
   recordRunStart,
   removeProject,
   runAllChecks,
@@ -76,6 +85,7 @@ import {
   type DoctorCheckResult,
   type GitHubAuthStatus,
   type Project,
+  type PreviewArtifactResult,
   type ProjectFileEvent,
   type RunHistoryEntry,
   type StartRunRequest,
@@ -183,6 +193,13 @@ export function App() {
   const [cloudArtifact, setCloudArtifact] = useState<CloudArtifactResult | null>(null);
   const [cloudBuilding, setCloudBuilding] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
+  const [previewBuilding, setPreviewBuilding] = useState(false);
+  const [previewRun, setPreviewRun] = useState<CloudRunStatus | null>(null);
+  const [previewArtifact, setPreviewArtifact] = useState<PreviewArtifactResult | null>(null);
+  const [previewError, setPreviewError] = useState<AppError | null>(null);
+  const [previewStatusMsg, setPreviewStatusMsg] = useState<string | null>(null);
+  const previewRunIdRef = useRef<number | null>(null);
+  const previewCancelRef = useRef(false);
   const [cloudError, setCloudError] = useState<AppError | null>(null);
   const [lastSuccessfulCloudRunId, setLastSuccessfulCloudRunId] = useState<number | null>(null);
   const cloudCancelRequestedRef = useRef(false);
@@ -1057,6 +1074,185 @@ export function App() {
     });
   }, [activeProjectId, startRun]);
 
+  const handleCancelPreview = useCallback(() => {
+    previewCancelRef.current = true;
+    setPreviewStatusMsg("Cancelling preview...");
+    const runId = previewRunIdRef.current;
+    if (runId !== null && activeProjectId) {
+      void cancelCloudBuild(activeProjectId, runId).catch((err) => {
+        pushToast({
+          kind: "error",
+          title: "Cancel request failed",
+          message: formatAppError(err, "Could not cancel the GitHub run."),
+        });
+      });
+    }
+  }, [activeProjectId, pushToast]);
+
+  const handleStartCloudPreview = useCallback(async () => {
+    if (!activeProjectId) return;
+    previewCancelRef.current = false;
+    previewRunIdRef.current = null;
+    setPreviewBuilding(true);
+    setPreviewError(null);
+    setPreviewArtifact(null);
+    warnIfProjectInOneDrive(
+      projects.find((p) => p.id === activeProjectId) ?? null
+    );
+    pushToast({
+      kind: "info",
+      title: "Preview started",
+      message:
+        "Recording the simulator on a macOS runner. Private repos: 10x macOS minutes.",
+    });
+    setPreviewStatusMsg("Injecting wswift-preview.yml and pushing to GitHub...");
+    const historyId = newLocalId("preview");
+    const startedAtMs = Date.now();
+    const projectName =
+      projects.find((p) => p.id === activeProjectId)?.name ?? "project";
+    try {
+      await recordRunStart({
+        id: historyId,
+        projectId: activeProjectId,
+        kind: "preview",
+        label: `Cloud preview — ${projectName}`,
+      }).catch(() => {});
+    } catch {
+      // History recording is best-effort outside the Tauri runtime.
+    }
+
+    let lastHtmlUrl: string | null = null;
+    let lastSteps: CloudRunStatus["steps"] = [];
+    try {
+      const branch = await injectPreviewWorkflowAndPush(activeProjectId);
+      setPreviewStatusMsg(`Dispatching WSwift Cloud Preview on ${branch}...`);
+      const runId = await dispatchPreviewBuild(activeProjectId, branch);
+      previewRunIdRef.current = runId;
+
+      let delayMs = 5000;
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (previewCancelRef.current) {
+          await finishRunHistory({
+            id: historyId,
+            status: "cancelled",
+            exitCode: null,
+            url: lastHtmlUrl,
+            logText: cloudRunSummary({
+              projectName,
+              status: "cancelled",
+              startedAtMs,
+              htmlUrl: lastHtmlUrl,
+              steps: lastSteps,
+            }),
+          }).catch(() => {});
+          setPreviewStatusMsg("Preview cancelled. Check GitHub for its final state.");
+          return;
+        }
+        const status = await pollPreviewRun(activeProjectId, runId);
+        if (status.htmlUrl) lastHtmlUrl = status.htmlUrl;
+        lastSteps = status.steps;
+        setPreviewRun(status);
+        if (status.status === "completed") {
+          if (status.conclusion === "success") {
+            setPreviewStatusMsg("Downloading preview artifacts...");
+            const downloaded = await downloadPreviewArtifact(activeProjectId, runId);
+            setPreviewArtifact(downloaded);
+            setPreviewStatusMsg("Preview ready.");
+            await finishRunHistory({
+              id: historyId,
+              status: "success",
+              exitCode: 0,
+              url: status.htmlUrl || null,
+              logText: cloudRunSummary({
+                projectName,
+                status: "success",
+                startedAtMs,
+                htmlUrl: status.htmlUrl || null,
+                steps: status.steps,
+              }),
+            }).catch(() => {});
+            pushToast({
+              kind: "success",
+              title: "Preview ready",
+              message: `Screenshots saved to ${downloaded.outputDir}.`,
+              actionLabel: "View preview",
+              onAction: () => setActivePage("preview"),
+            });
+            void notifyIfUnfocused("success", "Cloud preview is ready");
+          } else {
+            const failedMsg = `Cloud preview finished with status: ${status.conclusion ?? "failed"}.`;
+            setPreviewError({
+              code: "PREVIEW_FAILED",
+              message: failedMsg,
+              raw: status.htmlUrl ? `GitHub run: ${status.htmlUrl}` : null,
+              steps: [],
+            });
+            await finishRunHistory({
+              id: historyId,
+              status: "failed",
+              exitCode: null,
+              url: status.htmlUrl || null,
+              logText: cloudRunSummary({
+                projectName,
+                status: "failed",
+                startedAtMs,
+                htmlUrl: status.htmlUrl || null,
+                steps: status.steps,
+                errorText: failedMsg,
+              }),
+            }).catch(() => {});
+            pushToast({ kind: "error", title: "Preview failed", message: failedMsg });
+            void notifyIfUnfocused("failed", failedMsg);
+          }
+          break;
+        }
+        setPreviewStatusMsg(`Run #${runId}: ${status.status}...`);
+        await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+        delayMs = Math.min(15000, Math.round(delayMs * 1.15));
+      }
+    } catch (err) {
+      const detail = formatAppError(err, "Cloud preview failed.");
+      setPreviewError(
+        isAppError(err)
+          ? err
+          : {
+              code: "UNKNOWN",
+              message: "Cloud preview failed.",
+              raw: detail,
+              steps: [],
+            }
+      );
+      setPreviewStatusMsg(null);
+      await finishRunHistory({
+        id: historyId,
+        status: "failed",
+        exitCode: null,
+        url: lastHtmlUrl,
+        logText: cloudRunSummary({
+          projectName,
+          status: "failed",
+          startedAtMs,
+          htmlUrl: lastHtmlUrl,
+          steps: lastSteps,
+          errorText: detail,
+        }),
+      }).catch(() => {});
+      pushToast({ kind: "error", title: "Preview failed", message: detail });
+      void notifyIfUnfocused("failed", detail.split("\n")[0] ?? detail);
+    } finally {
+      setPreviewBuilding(false);
+      previewRunIdRef.current = null;
+      void refreshRunHistory();
+    }
+  }, [
+    activeProjectId,
+    projects,
+    pushToast,
+    refreshRunHistory,
+    warnIfProjectInOneDrive,
+    notifyIfUnfocused,
+  ]);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
@@ -1117,6 +1313,11 @@ export function App() {
     activeProject !== null
   );
   const windowsSwift = windowsSwiftAvailability(checks, activeProject !== null);
+  const previewAvailability = cloudPreviewAvailability(
+    activeProject !== null,
+    githubAuth.authenticated,
+    Boolean(activeProject?.githubRepo)
+  );
 
   const requiredFailures = checks.filter(
     (c) => !OPTIONAL_CHECK_IDS.has(c.id) && c.status !== "ok"
@@ -1161,6 +1362,20 @@ export function App() {
       disabled: !localBuildAvailability.enabled,
       hint: localBuildAvailability.reason ?? undefined,
       run: handleLocalIosBuild,
+    },
+    {
+      id: "preview-cloud",
+      label: "Preview in cloud",
+      group: "Actions",
+      keywords: "screenshot simulator macos video record",
+      disabled: !previewAvailability.enabled || previewBuilding,
+      hint: previewBuilding
+        ? "A preview is already running"
+        : (previewAvailability.reason ?? undefined),
+      run: () => {
+        setActivePage("preview");
+        void handleStartCloudPreview();
+      },
     },
     {
       id: "recheck-doctor",
@@ -1332,6 +1547,13 @@ export function App() {
                 onRunWindows={handleWindowsRun}
                 windowsSwiftEnabled={windowsSwift.enabled}
                 windowsSwiftReason={windowsSwift.reason}
+                onPreviewCloud={() => {
+                  setActivePage("preview");
+                  void handleStartCloudPreview();
+                }}
+                previewEnabled={previewAvailability.enabled}
+                previewReason={previewAvailability.reason}
+                previewBuilding={previewBuilding}
                 onRecheckAll={() => void handleRecheckAll()}
                 onRecheckOne={(id) => void handleRecheckOne(id)}
                 onOpenWizard={handleOpenWizard}
@@ -1393,6 +1615,30 @@ export function App() {
                 onBuildLocalIos={handleLocalIosBuild}
                 localBuildEnabled={localBuildAvailability.enabled}
                 localBuildReason={localBuildAvailability.reason}
+                onPreviewCloud={() => {
+                  setActivePage("preview");
+                  void handleStartCloudPreview();
+                }}
+                previewEnabled={previewAvailability.enabled}
+                previewReason={previewAvailability.reason}
+                previewBuilding={previewBuilding}
+              />
+            )}
+            {activePage === "preview" && (
+              <PreviewPage
+                project={activeProject}
+                auth={githubAuth}
+                building={previewBuilding}
+                run={previewRun}
+                artifact={previewArtifact}
+                error={previewError}
+                statusMessage={previewStatusMsg}
+                canPreview={previewAvailability.enabled && !previewBuilding}
+                disabledReason={previewAvailability.reason}
+                onStartPreview={() => void handleStartCloudPreview()}
+                onCancelPreview={handleCancelPreview}
+                onOpenFolder={(id) => void handleOpenFolder(id)}
+                onOpenUrl={(url) => void handleOpenUrl(url)}
               />
             )}
             {activePage === "devices" && (

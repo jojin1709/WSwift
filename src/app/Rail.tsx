@@ -6,6 +6,7 @@ import {
   Hammer,
   Smartphone,
   Cloud,
+  Camera,
   Code2,
   Settings,
 } from "lucide-react";
@@ -16,6 +17,7 @@ export type NavPage =
   | "build"
   | "devices"
   | "cloud"
+  | "preview"
   | "editor"
   | "settings";
 
@@ -31,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "build", label: "Build", icon: Hammer },
   { id: "devices", label: "Devices", icon: Smartphone },
   { id: "cloud", label: "Cloud", icon: Cloud },
+  { id: "preview", label: "Preview", icon: Camera },
   { id: "editor", label: "Editor", icon: Code2 },
   { id: "settings", label: "Settings", icon: Settings },
 ];

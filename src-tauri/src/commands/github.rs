@@ -22,6 +22,7 @@ use tokio::process::Command;
 
 use crate::models::{
     AppError, CloudArtifactResult, CloudRunStatus, CloudStepStatus, GitHubAuthStatus,
+    PreviewArtifactResult,
 };
 use crate::services::db::Database;
 
@@ -152,7 +153,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install xtool via Homebrew
         run: brew install xtool-org/tap/xtool
@@ -170,7 +171,7 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No signing secrets configured — building an UNSIGNED .ipa."
+            echo "No signing secrets configured â€” building an UNSIGNED .ipa."
           fi
 
       - name: Build unsigned IPA with xtool
@@ -185,7 +186,7 @@ jobs:
 
       - name: Upload unsigned IPA artifact
         if: steps.signing.outputs.signed == 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-ios-ipa
           path: xtool/*.ipa
@@ -203,10 +204,112 @@ jobs:
 
       - name: Upload signed IPA artifact
         if: steps.signing.outputs.signed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: signed-ios-ipa
           path: xtool/*.ipa
+          if-no-files-found: error
+"#
+    .to_string()
+}
+
+/// Cloud Preview workflow (simulator screenshots) constants.
+pub const PREVIEW_WORKFLOW_FILE_NAME: &str = "wswift-preview.yml";
+pub const PREVIEW_WORKFLOW_REL_PATH: &str = ".github/workflows/wswift-preview.yml";
+pub const PREVIEW_ARTIFACT_NAME: &str = "simulator-preview";
+
+/// Generates `.github/workflows/wswift-preview.yml`: builds the SwiftPM app
+/// for the iOS Simulator on `macos-latest`, launches it with `simctl`, and
+/// uploads a screenshot + short screen recording as `simulator-preview`.
+pub fn generate_preview_workflow_yaml() -> String {
+    r#"name: WSwift Cloud Preview
+
+on:
+  workflow_dispatch:
+
+jobs:
+  preview:
+    name: Simulator preview (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Runner info (Xcode + simulators)
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "iPhone" | head -20
+
+      - name: Install xtool
+        run: |
+          set -euo pipefail
+          brew install xtool-org/tap/xtool
+          xtool --version
+
+      - name: Ensure Darwin SDK (uses installed Xcode on macOS)
+        run: |
+          set -euo pipefail
+          if ! xtool sdk status; then
+            XCODE_APP="$(dirname "$(dirname "$(xcode-select -p)")")"
+            echo "Installing SDK from $XCODE_APP"
+            xtool sdk install "$XCODE_APP"
+          fi
+          xtool sdk status
+
+      - name: Build for the iOS Simulator
+        run: |
+          set -euo pipefail
+          xtool dev build --triple arm64-apple-ios-simulator 2>&1 | tee build.log
+          APP="$(find xtool -maxdepth 2 -name '*.app' -type d | head -1)"
+          echo "APP=$APP"
+          test -n "$APP"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: Boot simulator
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          echo "UDID=$UDID"
+          test -n "$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Install and launch
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          echo "BUNDLE_ID=$BUNDLE_ID"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 8
+
+      - name: Capture screenshot
+        run: |
+          set -euo pipefail
+          xcrun simctl io "$UDID" screenshot screenshot.png
+          ls -la screenshot.png
+
+      - name: Record short video
+        run: |
+          set -euo pipefail
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force video.mp4 &
+          REC_PID=$!
+          sleep 10
+          kill -INT "$REC_PID" || true
+          wait "$REC_PID" || true
+          ls -la video.mp4
+
+      - name: Upload preview artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: simulator-preview
+          path: |
+            screenshot.png
+            video.mp4
+            build.log
           if-no-files-found: error
 "#
     .to_string()
@@ -446,7 +549,7 @@ async fn ensure_remote_main_pushable(
     }
 }
 
-/// Deletes the askpass script when dropped — the “finally” cleanup for
+/// Deletes the askpass script when dropped â€” the â€œfinallyâ€ cleanup for
 /// every success, failure, and early-return path in `run_git`.
 pub struct AskpassGuard {
     path: PathBuf,
@@ -481,7 +584,7 @@ impl Drop for AskpassGuard {
 
 /// Creates the askpass script under the app-private `askpass_dir` with a
 /// fresh UUID name via `create_new` (never follows a pre-planted file),
-/// then marks it read-only. The token itself is never written to disk —
+/// then marks it read-only. The token itself is never written to disk â€”
 /// the script only echoes the `WSWIFT_GIT_TOKEN` env var, which is set
 /// solely on this one git child process.
 pub fn create_askpass_script(askpass_dir: &Path) -> Result<AskpassGuard, AppError> {
@@ -739,13 +842,17 @@ pub async fn create_github_repo(
     Ok(full_name)
 }
 
-#[tauri::command]
-pub async fn inject_workflow_and_push(
+/// Shared injection path for cloud workflows: writes the workflow file
+/// inside the project, commits, and pushes `main` (hardened git credentials).
+async fn inject_workflow_file(
     app: tauri::AppHandle,
-    db: State<'_, Database>,
-    project_id: String,
+    db: &Database,
+    project_id: &str,
+    rel_path: &str,
+    content: String,
+    commit_message: &str,
 ) -> Result<String, AppError> {
-    let project = db.get_project(&project_id)?.ok_or_else(|| {
+    let project = db.get_project(project_id)?.ok_or_else(|| {
         AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
     })?;
     let repo_slug = project.github_repo.clone().ok_or_else(|| {
@@ -763,16 +870,16 @@ pub async fn inject_workflow_and_push(
                 .with_raw(err.to_string())
         })?;
 
-    // Write .github/workflows/wswift-ios.yml inside the canonicalized project root.
-    let wf_path = root.join(WORKFLOW_REL_PATH);
+    // Write the workflow inside the canonicalized project root.
+    let wf_path = root.join(rel_path);
     if let Some(parent) = wf_path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| {
             AppError::new("WRITE_FAILED", "Could not create .github/workflows folder.")
                 .with_raw(err.to_string())
         })?;
     }
-    std::fs::write(&wf_path, generate_workflow_yaml()).map_err(|err| {
-        AppError::new("WRITE_FAILED", "Could not write wswift-ios.yml workflow.")
+    std::fs::write(&wf_path, content).map_err(|err| {
+        AppError::new("WRITE_FAILED", format!("Could not write {rel_path}."))
             .with_raw(err.to_string())
     })?;
 
@@ -808,21 +915,11 @@ pub async fn inject_workflow_and_push(
         run_git(&root, &["remote", "add", "origin", &remote_url], None).await?;
     }
 
-    run_git(&root, &["add", WORKFLOW_REL_PATH], None).await?;
+    run_git(&root, &["add", rel_path], None).await?;
     run_git(&root, &["add", "-A"], None).await?;
     // Commit, treating "nothing to commit" as success but surfacing real
     // failures (e.g. missing identity) instead of swallowing them.
-    if let Err(commit_err) = run_git(
-        &root,
-        &[
-            "commit",
-            "-m",
-            "ci: add WSwift iOS Cloud Mac build workflow",
-        ],
-        None,
-    )
-    .await
-    {
+    if let Err(commit_err) = run_git(&root, &["commit", "-m", commit_message], None).await {
         let dirty = run_git(&root, &["status", "--porcelain"], None)
             .await
             .map(|s| !s.trim().is_empty())
@@ -858,6 +955,40 @@ pub async fn inject_workflow_and_push(
     .await?;
 
     Ok(branch)
+}
+
+#[tauri::command]
+pub async fn inject_workflow_and_push(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<String, AppError> {
+    inject_workflow_file(
+        app,
+        &db,
+        &project_id,
+        WORKFLOW_REL_PATH,
+        generate_workflow_yaml(),
+        "ci: add WSwift iOS Cloud Mac build workflow",
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn inject_preview_workflow_and_push(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<String, AppError> {
+    inject_workflow_file(
+        app,
+        &db,
+        &project_id,
+        PREVIEW_WORKFLOW_REL_PATH,
+        generate_preview_workflow_yaml(),
+        "ci: add WSwift Cloud Preview workflow",
+    )
+    .await
 }
 
 #[tauri::command]
@@ -912,6 +1043,65 @@ pub async fn dispatch_cloud_build(
         latest.estimated_macos_minutes,
     );
     Ok(run_id)
+}
+
+/// Dispatches the Cloud Preview workflow and returns its run id. Retries a
+/// few times on 404 because GitHub can take a moment to index a workflow
+/// that was just pushed.
+#[tauri::command]
+pub async fn dispatch_preview_build(
+    db: State<'_, Database>,
+    project_id: String,
+    branch: String,
+) -> Result<i64, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+
+    let mut last_status = StatusCode::NOT_FOUND;
+    let mut last_body = String::new();
+    for attempt in 0..5 {
+        let resp = client
+            .post(format!(
+                "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/workflows/{PREVIEW_WORKFLOW_FILE_NAME}/dispatches"
+            ))
+            .header(USER_AGENT, "WSwift")
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .json(&json!({ "ref": branch.trim() }))
+            .send()
+            .await
+            .map_err(|err| {
+                AppError::new("NETWORK_ERROR", "Could not dispatch Cloud Preview.")
+                    .with_raw(err.to_string())
+            })?;
+        last_status = resp.status();
+        last_body = resp.text().await.unwrap_or_default();
+        if last_status.is_success() {
+            break;
+        }
+        if last_status != StatusCode::NOT_FOUND || attempt == 4 {
+            return Err(map_github_status_error(last_status, &last_body));
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    if !last_status.is_success() {
+        return Err(AppError::new(
+            "PREVIEW_WORKFLOW_MISSING",
+            "The Cloud Preview workflow isn't on GitHub yet. Click Preview in cloud again in a few seconds.",
+        )
+        .with_raw(last_body));
+    }
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let latest = fetch_latest_run(&client, &token, &owner, &repo).await?;
+    Ok(latest.run_id)
 }
 
 async fn fetch_latest_run(
@@ -1030,6 +1220,47 @@ pub async fn poll_cloud_run(
     let token = read_token_from_keyring()?;
     let client = http_client()?;
 
+    let status = fetch_run_status(&client, &token, &owner, &repo, run_id).await?;
+    let display_status = status
+        .conclusion
+        .clone()
+        .unwrap_or_else(|| status.status.clone());
+    let _ = db.update_project_cloud_run(
+        &project_id,
+        run_id,
+        &display_status,
+        status.estimated_macos_minutes,
+    );
+    Ok(status)
+}
+
+/// Polls a run's status/steps without touching project Cloud fields
+/// (used by the Preview flow).
+#[tauri::command]
+pub async fn poll_preview_run(
+    db: State<'_, Database>,
+    project_id: String,
+    run_id: i64,
+) -> Result<CloudRunStatus, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+    fetch_run_status(&client, &token, &owner, &repo, run_id).await
+}
+
+async fn fetch_run_status(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    run_id: i64,
+) -> Result<CloudRunStatus, AppError> {
     let run_resp = client
         .get(format!(
             "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/runs/{run_id}"
@@ -1111,8 +1342,6 @@ pub async fn poll_cloud_run(
     }
 
     let estimated = estimate_macos_minutes(duration_secs);
-    let display_status = conclusion.clone().unwrap_or_else(|| run_status.clone());
-    let _ = db.update_project_cloud_run(&project_id, run_id, &display_status, estimated);
 
     Ok(CloudRunStatus {
         run_id,
@@ -1128,7 +1357,7 @@ pub async fn poll_cloud_run(
 pub const MAX_ARTIFACT_COMPRESSED_BYTES: u64 = 200 * 1024 * 1024;
 pub const MAX_ARTIFACT_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_ARTIFACT_ENTRIES: usize = 5000;
-/// The downloaded zip is always saved under this fixed name — the
+/// The downloaded zip is always saved under this fixed name â€” the
 /// server-supplied artifact name is display-only, never a path component.
 pub const ARTIFACT_ZIP_NAME: &str = "wswift-artifact.zip";
 
@@ -1383,22 +1612,16 @@ pub fn extract_artifact_zip(
     result
 }
 
-#[tauri::command]
-pub async fn download_cloud_artifact(
-    db: State<'_, Database>,
-    project_id: String,
+/// Downloads one run artifact's zip with the hardened rules (M2): Bearer
+/// only to api.github.com, token-free redirect, HTTPS-only, capped size.
+async fn fetch_run_artifact_zip(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
     run_id: i64,
-) -> Result<CloudArtifactResult, AppError> {
-    let project = db.get_project(&project_id)?.ok_or_else(|| {
-        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
-    })?;
-    let repo_slug = project
-        .github_repo
-        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
-    let (owner, repo) = validate_repo_slug(&repo_slug)?;
-    let token = read_token_from_keyring()?;
-    let client = http_client()?;
-
+    preferred_name: Option<&str>,
+) -> Result<(String, Vec<u8>), AppError> {
     let list_resp = client
         .get(format!(
             "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts"
@@ -1420,11 +1643,23 @@ pub async fn download_cloud_artifact(
     }
 
     let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
-    let artifact = parsed
-        .get("artifacts")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .ok_or_else(|| AppError::new("NO_ARTIFACTS", "No artifacts were uploaded for this run."))?;
+    let artifacts = parsed.get("artifacts").and_then(Value::as_array);
+    let artifact = match preferred_name {
+        Some(name) => artifacts
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .ok_or_else(|| {
+                AppError::new(
+                    "NO_PREVIEW_ARTIFACT",
+                    format!("No '{name}' artifact was uploaded for this run."),
+                )
+            })?,
+        None => artifacts.and_then(|arr| arr.first()).ok_or_else(|| {
+            AppError::new("NO_ARTIFACTS", "No artifacts were uploaded for this run.")
+        })?,
+    };
 
     let artifact_name = artifact
         .get("name")
@@ -1501,6 +1736,29 @@ pub async fn download_cloud_artifact(
         return Err(map_github_status_error(first_status, &body));
     };
 
+    Ok((artifact_name, zip_bytes))
+}
+
+#[tauri::command]
+pub async fn download_cloud_artifact(
+    db: State<'_, Database>,
+    project_id: String,
+    run_id: i64,
+) -> Result<CloudArtifactResult, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .clone()
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+
+    let (artifact_name, zip_bytes) =
+        fetch_run_artifact_zip(&client, &token, &owner, &repo, run_id, None).await?;
+
     let out_dir = PathBuf::from(&project.path).join("build");
     std::fs::create_dir_all(&out_dir).map_err(|err| {
         AppError::new("WRITE_FAILED", "Could not create <project>/build folder.")
@@ -1528,6 +1786,138 @@ pub async fn download_cloud_artifact(
         output_dir: crate::services::paths::clean_path_str(&out_dir.to_string_lossy()),
         extracted_files,
     })
+}
+
+/// Largest preview asset served to the webview as a data: URL.
+pub const MAX_PREVIEW_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+
+/// MIME type for preview files that may be shown in-app (images/video).
+pub fn preview_asset_mime(path: &str) -> Option<&'static str> {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        Some("image/png")
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        Some("image/jpeg")
+    } else if lower.ends_with(".mp4") {
+        Some("video/mp4")
+    } else if lower.ends_with(".mov") {
+        Some("video/quicktime")
+    } else {
+        None
+    }
+}
+
+/// Downloads the `simulator-preview` artifact into `<project>/build/preview`.
+#[tauri::command]
+pub async fn download_preview_artifact(
+    db: State<'_, Database>,
+    project_id: String,
+    run_id: i64,
+) -> Result<PreviewArtifactResult, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .clone()
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+
+    let (artifact_name, zip_bytes) = fetch_run_artifact_zip(
+        &client,
+        &token,
+        &owner,
+        &repo,
+        run_id,
+        Some(PREVIEW_ARTIFACT_NAME),
+    )
+    .await?;
+
+    let out_dir = PathBuf::from(&project.path).join("build").join("preview");
+    std::fs::create_dir_all(&out_dir).map_err(|err| {
+        AppError::new(
+            "WRITE_FAILED",
+            "Could not create <project>/build/preview folder.",
+        )
+        .with_raw(err.to_string())
+    })?;
+
+    let files = extract_artifact_zip(&zip_bytes, &out_dir, ExtractLimits::default())?;
+    let screenshots: Vec<String> = files
+        .iter()
+        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("image/")))
+        .cloned()
+        .collect();
+    let videos: Vec<String> = files
+        .iter()
+        .filter(|f| preview_asset_mime(f).is_some_and(|m| m.starts_with("video/")))
+        .cloned()
+        .collect();
+
+    Ok(PreviewArtifactResult {
+        artifact_name,
+        output_dir: crate::services::paths::clean_path_str(&out_dir.to_string_lossy()),
+        screenshots,
+        videos,
+        files,
+    })
+}
+
+/// Reads a preview file (inside `<project>/build/preview`) as a data: URL so
+/// images/video render in the webview under the strict CSP (`img-src`/`media-src`
+/// data:). Path traversal outside the preview folder is rejected.
+#[tauri::command]
+pub fn read_preview_asset(
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<String, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let valid = crate::commands::project::validate_path_inside_project(
+        Path::new(&project.path),
+        Path::new(&path),
+    )?;
+    let preview_root = crate::services::paths::canonical_clean(
+        &Path::new(&project.path).join("build").join("preview"),
+    )
+    .map_err(|_| {
+        AppError::new(
+            "FILE_NOT_FOUND",
+            "No preview has been downloaded for this project yet.",
+        )
+    })?;
+    if !valid.starts_with(&preview_root) {
+        return Err(AppError::new(
+            "PATH_OUTSIDE_PROJECT",
+            "Access denied: only files in <project>/build/preview can be shown.",
+        ));
+    }
+    let mime = preview_asset_mime(&valid.to_string_lossy()).ok_or_else(|| {
+        AppError::new(
+            "UNSUPPORTED_ASSET",
+            "Only PNG/JPEG images and MP4/MOV videos can be shown in-app.",
+        )
+    })?;
+    let meta = std::fs::metadata(&valid).map_err(|err| {
+        AppError::new("FILE_NOT_FOUND", "That preview file no longer exists.")
+            .with_raw(err.to_string())
+    })?;
+    if meta.len() > MAX_PREVIEW_ASSET_BYTES {
+        return Err(AppError::new(
+            "ASSET_TOO_LARGE",
+            "That preview file is too large to show in-app (max 64 MB).",
+        ));
+    }
+    let bytes = std::fs::read(&valid).map_err(|err| {
+        AppError::new("READ_FAILED", "Could not read the preview file.").with_raw(err.to_string())
+    })?;
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{encoded}"))
 }
 
 #[cfg(test)]
@@ -1846,6 +2236,38 @@ mod tests {
         assert_eq!(err.code, "UNSAFE_ARTIFACT");
         assert!(!outside.join("pwned.txt").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn generates_preview_workflow_with_simulator_steps() {
+        let yaml = generate_preview_workflow_yaml();
+        for needle in [
+            "workflow_dispatch:",
+            "macos-latest",
+            "arm64-apple-ios-simulator",
+            "simctl boot",
+            "simctl bootstatus",
+            "simctl install",
+            "simctl launch",
+            "simctl io",
+            "screenshot.png",
+            "recordVideo",
+            "simulator-preview",
+            "upload-artifact@v7",
+        ] {
+            assert!(yaml.contains(needle), "preview workflow missing {needle}");
+        }
+    }
+
+    #[test]
+    fn preview_asset_mime_allows_only_images_and_videos() {
+        assert_eq!(preview_asset_mime("a.PNG"), Some("image/png"));
+        assert_eq!(preview_asset_mime("dir/a.jpg"), Some("image/jpeg"));
+        assert_eq!(preview_asset_mime("a.jpeg"), Some("image/jpeg"));
+        assert_eq!(preview_asset_mime("a.mp4"), Some("video/mp4"));
+        assert_eq!(preview_asset_mime("a.mov"), Some("video/quicktime"));
+        assert_eq!(preview_asset_mime("a.exe"), None);
+        assert_eq!(preview_asset_mime("build.log"), None);
     }
 
     #[test]

@@ -46,6 +46,27 @@ export function localIosBuildAvailability(
 }
 
 /**
+ * "Preview in cloud" (simulator screenshots on a macOS runner) needs an
+ * active project, a saved GitHub token, and a linked repo.
+ */
+export function cloudPreviewAvailability(
+  hasProject: boolean,
+  authenticated: boolean,
+  hasRepo: boolean
+): BuildAvailability {
+  if (!hasProject) {
+    return { enabled: false, reason: "Select a project first" };
+  }
+  if (!authenticated) {
+    return { enabled: false, reason: "Save a GitHub token on the Cloud page first" };
+  }
+  if (!hasRepo) {
+    return { enabled: false, reason: "Link a GitHub repo on the Cloud page first" };
+  }
+  return { enabled: true, reason: null };
+}
+
+/**
  * "Run on Windows" needs the native Swift for Windows toolchain; when it is
  * missing the UI shows install help instead of a dead button.
  */

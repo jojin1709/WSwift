@@ -156,6 +156,18 @@ pub struct RunHistoryEntry {
     pub log_text: Option<String>,
 }
 
+/// Cloud Preview artifacts extracted into `<project>/build/preview`:
+/// screenshots/videos are classified for in-app display.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewArtifactResult {
+    pub artifact_name: String,
+    pub output_dir: String,
+    pub screenshots: Vec<String>,
+    pub videos: Vec<String>,
+    pub files: Vec<String>,
+}
+
 /// Event payload after a successful local iOS build: where the IPA was
 /// copied (`<project>/build/local/`) so the UI can toast "Open folder".
 #[derive(Debug, Clone, Serialize, Deserialize)]

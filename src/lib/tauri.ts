@@ -194,6 +194,14 @@ export interface CloudArtifactResult {
   extractedFiles: string[];
 }
 
+export interface PreviewArtifactResult {
+  artifactName: string;
+  outputDir: string;
+  screenshots: string[];
+  videos: string[];
+  files: string[];
+}
+
 export interface CreateProjectRequest {
   name: string;
   parentDir: string;
@@ -482,6 +490,43 @@ export async function createGithubRepo(
 
 export async function injectWorkflowAndPush(projectId: string): Promise<string> {
   return invoke<string>("inject_workflow_and_push", { projectId });
+}
+
+export async function injectPreviewWorkflowAndPush(
+  projectId: string
+): Promise<string> {
+  return invoke<string>("inject_preview_workflow_and_push", { projectId });
+}
+
+export async function dispatchPreviewBuild(
+  projectId: string,
+  branch: string
+): Promise<number> {
+  return invoke<number>("dispatch_preview_build", { projectId, branch });
+}
+
+export async function pollPreviewRun(
+  projectId: string,
+  runId: number
+): Promise<CloudRunStatus> {
+  return invoke<CloudRunStatus>("poll_preview_run", { projectId, runId });
+}
+
+export async function downloadPreviewArtifact(
+  projectId: string,
+  runId: number
+): Promise<PreviewArtifactResult> {
+  return invoke<PreviewArtifactResult>("download_preview_artifact", {
+    projectId,
+    runId,
+  });
+}
+
+export async function readPreviewAsset(
+  projectId: string,
+  path: string
+): Promise<string> {
+  return invoke<string>("read_preview_asset", { projectId, path });
 }
 
 export async function dispatchCloudBuild(

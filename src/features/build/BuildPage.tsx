@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   ExternalLink,
   Hammer,
@@ -21,6 +22,10 @@ interface BuildPageProps {
   onBuildLocalIos: () => void;
   localBuildEnabled: boolean;
   localBuildReason: string | null;
+  onPreviewCloud: () => void;
+  previewEnabled: boolean;
+  previewReason: string | null;
+  previewBuilding: boolean;
 }
 
 function formatDuration(secs: number | null): string {
@@ -92,6 +97,10 @@ export function BuildPage({
   onBuildLocalIos,
   localBuildEnabled,
   localBuildReason,
+  onPreviewCloud,
+  previewEnabled,
+  previewReason,
+  previewBuilding,
 }: BuildPageProps) {
   const [kindFilter, setKindFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -140,6 +149,24 @@ export function BuildPage({
           >
             <Hammer className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Build iOS app locally</span>
+          </button>
+          <button
+            type="button"
+            disabled={!previewEnabled || previewBuilding}
+            onClick={onPreviewCloud}
+            title={
+              previewEnabled
+                ? "Simulator screenshots + video on a macOS runner (private repos: 10x macOS minutes)"
+                : (previewReason ?? undefined)
+            }
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-info)]/50 bg-[var(--color-info)]/10 px-3 py-1.5 text-xs font-semibold text-[var(--color-info)] hover:bg-[var(--color-info)]/20 disabled:opacity-40"
+          >
+            {previewBuilding ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{previewBuilding ? "Previewing..." : "Preview in cloud"}</span>
           </button>
           <button
             type="button"

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DoctorCheckResult } from "./tauri";
-import { localIosBuildAvailability, windowsSwiftAvailability } from "./localBuild";
+import {
+  cloudPreviewAvailability,
+  localIosBuildAvailability,
+  windowsSwiftAvailability,
+} from "./localBuild";
 
 function check(id: string, status: DoctorCheckResult["status"]): DoctorCheckResult {
   return { id, title: id, status, detail: "", fixAction: null };
@@ -35,6 +39,18 @@ describe("localIosBuildAvailability", () => {
     expect(result.enabled).toBe(false);
     expect(result.reason).toContain("xtool");
     expect(result.reason).toContain("iOS SDK");
+  });
+});
+
+describe("cloudPreviewAvailability", () => {
+  it("requires project, GitHub token and linked repo", () => {
+    expect(cloudPreviewAvailability(true, true, true)).toEqual({
+      enabled: true,
+      reason: null,
+    });
+    expect(cloudPreviewAvailability(false, true, true).reason).toContain("project");
+    expect(cloudPreviewAvailability(true, false, true).reason).toContain("token");
+    expect(cloudPreviewAvailability(true, true, false).reason).toContain("repo");
   });
 });
 

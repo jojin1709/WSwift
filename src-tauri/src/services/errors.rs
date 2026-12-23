@@ -210,6 +210,42 @@ pub fn translate_error(err: &AppError) -> TranslatedError {
                 ],
             )
         }
+        // --- Cloud Preview failures (Phase 7a) ---
+        _ if err.code == "PREVIEW_WORKFLOW_MISSING"
+            || (contains(&haystack, "workflow")
+                && contains(&haystack, "not found")
+                && contains(&haystack, "preview")) =>
+        {
+            (
+                "The preview workflow isn't on GitHub yet",
+                "GitHub could not find wswift-preview.yml on the repo's main branch, so the preview could not start.".into(),
+                vec![
+                    "Click Preview in cloud again in a few seconds (WSwift pushes the workflow first).",
+                    "If it keeps failing, check that Actions is enabled for the repository on GitHub.",
+                ],
+            )
+        }
+        _ if err.code == "NO_PREVIEW_ARTIFACT" => (
+            "No preview screenshots were produced",
+            "The Cloud Preview run finished without uploading the 'simulator-preview' artifact (the simulator may have failed to boot or the app did not launch).".into(),
+            vec![
+                "Open the run on GitHub and check the 'Boot simulator' and 'Install and launch' steps.",
+                "Make sure the app has a valid bundle id, then try again.",
+            ],
+        ),
+        _ if contains(&haystack, "unable to boot")
+            || contains(&haystack, "coresimulator")
+            || contains(&haystack, "simctl") =>
+        {
+            (
+                "The iOS Simulator couldn't start",
+                "The macOS runner failed to boot the iPhone Simulator, so no screenshot could be taken.".into(),
+                vec![
+                    "Try again - simulator boot failures on runners are often transient.",
+                    "If it persists, open the run on GitHub and check the 'Boot simulator' step output.",
+                ],
+            )
+        }
         _ if contains(&haystack, "authentication failed") => (
             "GitHub rejected your sign-in",
             "Git refused the push because the token was rejected. It may have expired or lacks the 'repo'/'workflow' scopes.".into(),
@@ -480,6 +516,30 @@ mod tests {
             t.title
         );
         assert!(t.raw.unwrap_or_default().contains("HelloSwift.ipa"));
+    }
+
+    #[test]
+    fn translates_preview_failures() {
+        let wf = translate_error(&err(
+            "PREVIEW_WORKFLOW_MISSING",
+            "The Cloud Preview workflow isn't on GitHub yet.",
+            None,
+        ));
+        assert!(wf.title.contains("workflow"), "{}", wf.title);
+
+        let no_art = translate_error(&err(
+            "NO_PREVIEW_ARTIFACT",
+            "No 'simulator-preview' artifact was uploaded for this run.",
+            None,
+        ));
+        assert!(no_art.title.contains("screenshots"), "{}", no_art.title);
+
+        let sim = translate_error(&err(
+            "RUN_FAILED",
+            "failed",
+            Some("Unable to boot device in current state: Booted"),
+        ));
+        assert!(sim.title.contains("Simulator"), "{}", sim.title);
     }
 
     #[test]
