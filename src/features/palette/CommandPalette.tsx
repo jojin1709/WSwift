@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CornerDownLeft, Search, X } from "lucide-react";
 import { filterCommands, type PaletteCommand } from "./paletteFilter";

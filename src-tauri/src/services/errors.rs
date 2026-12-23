@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Error Translator: turns a raw [`AppError`] (Rust message + stderr) into
 //! a plain-English title, cause, and numbered fix steps for the UI's
 //! "Fix it" panel. Rules match first on the stable error `code`, then on

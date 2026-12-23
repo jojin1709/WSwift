@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Project registration, template scaffolding, path validation, and quick-editor file I/O.
 
 use std::path::{Path, PathBuf};

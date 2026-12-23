@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Cloud Mac build commands via GitHub Actions (`macos-latest` + `xtool dev build --ipa`).
 //!
 //! Security rules:

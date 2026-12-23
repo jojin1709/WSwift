@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Hosts the in-app opener is allowed to open in the user's browser.
  * Mirrors the Tauri capability scope in

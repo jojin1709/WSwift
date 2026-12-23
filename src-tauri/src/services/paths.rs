@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Windows path hygiene: strip the `\\?\` verbatim prefix that
 //! `std::fs::canonicalize` adds, before a path is stored in SQLite or
 //! passed to a child process (`git`, `code`, `explorer`, `swift`, `wsl`, ...).

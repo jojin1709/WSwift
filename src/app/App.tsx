@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ShieldAlert, Loader2, Wand2, X } from "lucide-react";
 import { Titlebar } from "./Titlebar";

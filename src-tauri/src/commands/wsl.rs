@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! WSL2 helpers: UTF-16LE decoding, distro/user targeting, validators, USBIPD parser, and path conversion.
 
 use std::process::Stdio;

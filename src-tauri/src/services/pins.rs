@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pinned download versions + SHA-256 checksums for the Setup Wizard
 //! installers (security review H3). The wizard scripts in
 //! `services/runner.rs` download these exact artifacts to a temp file,

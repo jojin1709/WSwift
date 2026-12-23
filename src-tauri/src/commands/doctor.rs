@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Environment Doctor checks (parallel, 8s timeout, never throw).
 
 use std::path::PathBuf;

@@ -55,6 +55,24 @@
 
 ---
 
+## Installation
+
+**From the installer (Windows 10/11 64-bit):**
+
+1. Download `WSwift_0.1.0_x64-setup.exe` from the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases).
+2. Run it — it installs per-user (no administrator needed), creates a Start Menu shortcut called **WSwift**, and installs the Microsoft Edge WebView2 runtime via Microsoft's bootstrapper if your PC doesn't already have it (needs internet on a clean machine).
+3. The installer is currently **unsigned** (no code-signing certificate yet), so Windows SmartScreen may say “Windows protected your PC” — click **More info → Run anyway** if you downloaded it from the official releases page.
+
+**From source:** install Node.js and Rust (`stable-x86_64-pc-windows-msvc`), then:
+
+```powershell
+npm ci
+npm run tauri dev    # development
+npm run tauri build  # production NSIS installer into src-tauri/target/release/bundle/nsis/
+```
+
+---
+
 ## Download Trust Model (Setup Wizard)
 
 The Setup Wizard downloads two tools inside WSL and executes them, so both are **pinned and verified before anything runs**:
@@ -170,6 +188,49 @@ WSwift stands on the shoulders of these awesome open-source projects and communi
 - **[rusqlite](https://github.com/rusqlite/rusqlite)**, **[notify](https://github.com/notify-rs/notify)**, **[reqwest](https://github.com/seanmonstar/reqwest)** &amp; **[zip](https://github.com/zip-rs/zip2)** — Local SQLite DB, file watching, GitHub API client, and artifact extraction.
 - **[React 19](https://react.dev)**, **[Vite](https://vite.dev)**, **[Tailwind CSS](https://tailwindcss.com)** &amp; **[Lucide Icons](https://lucide.dev)** — UI stack and iconography.
 - **Microsoft WSL2** &amp; **Ubuntu** — Linux environment on Windows.
+
+---
+
+## Troubleshooting
+
+WSwift's Error Translator turns raw tool output into plain English plus fix steps (the **Fix it** panel, with **Show raw** and **Copy for AI help**). The most common ones:
+
+| What you see | What it means | Fix |
+| --- | --- | --- |
+| “WSL isn't available yet” | Windows Subsystem for Linux isn't installed/working | Setup Wizard step 1 installs Ubuntu-24.04; or run `wsl --update` in PowerShell |
+| “Swift isn't available yet” / “xtool isn't installed in WSL yet” | Toolchain missing inside WSL | Setup Wizard steps 2–4 (downloads are version-pinned + checksum-verified), then **Re-check all** on the Dashboard |
+| “Your iPhone isn't visible to WSL yet” | USB/IP passthrough isn't sharing the phone | Devices page checklist: plug in (data cable), Trust on the phone, **Bind** (UAC), **Attach to WSL**, confirm the usbmuxd Doctor check passes |
+| “GitHub rejected your sign-in” (401) | Token expired/revoked | Cloud page → save a fresh token (see below) |
+| “GitHub said no (403)” | Token missing scopes or rate-limited | Re-create the token with `repo` + `workflow` scopes; wait a few minutes if rate-limited |
+| “That GitHub repo already has commits” | Remote `main` has commits not in this project | Use a brand-new empty repo (no README/template) — WSwift never force-pushes |
+| “Download didn't match the expected checksum” | A wizard download was corrupted/altered in transit | Run the wizard step again; if it persists, the pin in `services/pins.rs` may need updating — please report it |
+| “Permission denied” | UAC not accepted, or a file is locked by OneDrive sync | Accept the UAC prompt; move the project to `C:\wswift-projects` |
+| Something crashed | Rust panics go to `<app-data>/logs/panic.log`; UI crashes show a “Something broke” screen | Settings → **Open logs folder**; use **Copy details** on the crash screen and include it in your bug report |
+
+Screenshots live in [`docs/screenshots/`](docs/screenshots/) (placeholder for now — contributions welcome).
+
+---
+
+## License
+
+```
+Copyright (C) 2026 JOJIN JOHN
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+```
+
+WSwift is **open source (AGPL-3.0)**: you are free to use, study, modify, and share it. If you distribute a modified version — or host one for others to use over a network — you must publish its complete source code under the AGPL-3.0 and keep the copyright notices intact. The full license text is in [`LICENSE`](LICENSE), and third-party dependency licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ---
 

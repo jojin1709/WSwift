@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from "react";
 import { AlertCircle, Check, Copy, Wrench } from "lucide-react";
 import { translateError, type AppError, type TranslatedError } from "@/lib/tauri";

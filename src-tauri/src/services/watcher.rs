@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Debounced file system watcher for the active registered project root.
 
 use std::collections::HashMap;

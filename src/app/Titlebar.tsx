@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from "react";
 import { Minus, Square, Copy, X, Search } from "lucide-react";
 import {

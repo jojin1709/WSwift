@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 

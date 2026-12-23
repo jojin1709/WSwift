@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { UsbipDevice } from "@/lib/tauri";
 
 /** True for Apple USB devices (vendor id 05ac), via the backend flag or VID:PID. */

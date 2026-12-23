@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local SQLite persistence service (projects, runs, settings).
 //!
 //! Secrets (GitHub tokens, Apple ID credentials) are NEVER stored here.
