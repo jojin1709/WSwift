@@ -72,11 +72,26 @@ pub struct BuiltRunSpec {
     pub label: String,
 }
 
-/// Settings-derived context the run builder needs (target distro/user).
+/// Settings-derived context the run builder needs (target distro/user),
+/// plus the resolved project root for project-scoped kinds.
 #[derive(Debug, Clone, Default)]
 pub struct RunContext {
     pub distro: Option<String>,
     pub user: Option<String>,
+    pub project_root: Option<String>,
+}
+
+fn require_project_root(ctx: &RunContext) -> Result<&str, AppError> {
+    ctx.project_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| {
+            AppError::new(
+                "PROJECT_NOT_FOUND",
+                "That project is no longer registered in WSwift.",
+            )
+        })
 }
 
 fn require_distro(ctx: &RunContext) -> Result<String, AppError> {
@@ -162,6 +177,19 @@ pub fn build_run_spec(kind: &RunKind, ctx: &RunContext) -> Result<BuiltRunSpec, 
         }
         RunKind::SwiftBuild { .. } => spec("swift", vec!["build".into()], "swift build".into()),
         RunKind::SwiftRun { .. } => spec("swift", vec!["run".into()], "swift run".into()),
+        RunKind::XtoolBuild { .. } => {
+            // Documented command (xtool dev build --help):
+            //   xtool dev build [--configuration] [--sign] [--ipa] [--triple]
+            // Unsigned IPA needs no Apple ID; output is <project>/xtool/<App>.ipa.
+            let distro = require_distro(ctx)?;
+            let project_root = require_project_root(ctx)?;
+            let wsl_root = windows_to_wsl_path(project_root)?;
+            let script = format!("{WSL_ENV_PREAMBLE}cd \"$1\" && xtool dev build --ipa");
+            let mut args = wsl_bash_args(ctx, &distro, false, &script);
+            args.push("--".into());
+            args.push(wsl_root);
+            spec("wsl", args, "xtool dev build --ipa".into())
+        }
         RunKind::WslAptPrereqs => {
             let distro = require_distro(ctx)?;
             let script = format!("{WSL_ENV_PREAMBLE}{APT_PREREQS_SCRIPT}");
@@ -447,9 +475,26 @@ impl ProcessRunner {
         wsl_state: &WslState,
         request: StartRunRequest,
     ) -> Result<StartRunResponse, AppError> {
+        // Project-scoped kinds are resolved from the registry *before*
+        // building the spec: their root is the only cwd (and the only
+        // WSL path) a frontend-initiated run can ever touch.
+        let project_id_for_kind = match &request.kind {
+            RunKind::SwiftBuild { project_id }
+            | RunKind::SwiftRun { project_id }
+            | RunKind::XtoolBuild { project_id } => Some(project_id.clone()),
+            _ => None,
+        };
+        let resolved_project_root = match &project_id_for_kind {
+            Some(project_id) => Some(resolve_project_cwd(db, project_id)?),
+            None => None,
+        };
+
         let ctx = RunContext {
             distro: wsl_state.get_target(),
             user: wsl_state.get_user(),
+            project_root: resolved_project_root
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
         };
         let mut spec = build_run_spec(&request.kind, &ctx)?;
         let program = spec.program.clone();
@@ -457,16 +502,13 @@ impl ProcessRunner {
         let run_id = Uuid::new_v4().to_string();
         let label = spec.label.clone();
 
-        // Project-scoped kinds run inside their registered project root —
-        // the only cwd a frontend-initiated run can ever have.
-        let project_id_for_kind = match &request.kind {
-            RunKind::SwiftBuild { project_id } | RunKind::SwiftRun { project_id } => {
-                Some(project_id.clone())
-            }
-            _ => None,
-        };
-        if let Some(project_id) = &project_id_for_kind {
-            spec.cwd = Some(resolve_project_cwd(db, project_id)?);
+        // Swift toolchain kinds run *in* the project folder; xtool handles
+        // its own cd inside the script (still only to the same root).
+        if matches!(
+            request.kind,
+            RunKind::SwiftBuild { .. } | RunKind::SwiftRun { .. }
+        ) {
+            spec.cwd = resolved_project_root.clone();
         }
 
         // Record the run in history up-front (the frontend's matching
@@ -792,6 +834,7 @@ mod tests {
         let ctx = RunContext {
             distro: Some("Ubuntu-24.04".into()),
             user: Some("jojin".into()),
+            project_root: None,
         };
         let spec = build_run_spec(&RunKind::InstallSwiftly, &ctx).unwrap();
         assert_eq!(spec.program, "wsl");
@@ -811,6 +854,7 @@ mod tests {
         let ctx = RunContext {
             distro: Some("Ubuntu-24.04".into()),
             user: None,
+            project_root: None,
         };
         let kind = RunKind::XtoolSdkInstall {
             xip_path: r"\\?\C:\Users\jojin\Downloads\Xcode.xip".into(),
@@ -861,6 +905,7 @@ mod tests {
         let ctx = RunContext {
             distro: Some("Ubuntu-24.04".into()),
             user: None,
+            project_root: None,
         };
         let swiftly = build_run_spec(&RunKind::InstallSwiftly, &ctx).unwrap();
         let swiftly_script = &swiftly.args[swiftly.args.len() - 1];
@@ -886,6 +931,70 @@ mod tests {
         assert!(xtool_script.contains("WSWIFT_CHECKSUM_MISMATCH"));
         assert!(xtool_script.contains(".part"));
         assert!(!xtool_script.contains("releases/latest"));
+    }
+
+    #[test]
+    fn xtool_build_runs_documented_command_in_project_dir() {
+        let ctx = RunContext {
+            distro: Some("Ubuntu-24.04".into()),
+            user: Some("jojin".into()),
+            project_root: Some(r"C:\wswift-projects\HelloSwift".into()),
+        };
+        let spec = build_run_spec(
+            &RunKind::XtoolBuild {
+                project_id: "p1".into(),
+            },
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(spec.program, "wsl");
+        assert_eq!(&spec.args[0..4], ["-d", "Ubuntu-24.04", "-u", "jojin"]);
+        assert_eq!(&spec.args[4..7], ["-e", "bash", "-lc"]);
+        let script = &spec.args[7];
+        assert!(script.contains("xtool dev build --ipa"), "{script}");
+        assert!(script.contains("cd \"$1\""), "{script}");
+        // The project path is argv (converted to WSL form), not interpolated.
+        assert!(!script.contains("HelloSwift"), "{script}");
+        assert_eq!(
+            spec.args[spec.args.len() - 2..],
+            [
+                "--".to_string(),
+                "/mnt/c/wswift-projects/HelloSwift".to_string()
+            ]
+        );
+
+        // Missing distro / project root are clear errors.
+        let no_distro = RunContext {
+            project_root: ctx.project_root.clone(),
+            ..RunContext::default()
+        };
+        assert_eq!(
+            build_run_spec(
+                &RunKind::XtoolBuild {
+                    project_id: "p1".into()
+                },
+                &no_distro
+            )
+            .unwrap_err()
+            .code,
+            "NEEDS_UBUNTU"
+        );
+        let no_project = RunContext {
+            distro: ctx.distro.clone(),
+            user: ctx.user.clone(),
+            project_root: None,
+        };
+        assert_eq!(
+            build_run_spec(
+                &RunKind::XtoolBuild {
+                    project_id: "p1".into()
+                },
+                &no_project
+            )
+            .unwrap_err()
+            .code,
+            "PROJECT_NOT_FOUND"
+        );
     }
 
     #[test]

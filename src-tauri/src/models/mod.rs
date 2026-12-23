@@ -120,6 +120,11 @@ pub enum RunKind {
     SwiftRun {
         project_id: String,
     },
+    /// Local iOS build: `xtool dev build --ipa` inside the project folder
+    /// in WSL (unsigned IPA at `<project>/xtool/<App>.ipa`).
+    XtoolBuild {
+        project_id: String,
+    },
     /// Diagnostic ping — debug builds only (absent in release).
     #[cfg(debug_assertions)]
     DevPing,

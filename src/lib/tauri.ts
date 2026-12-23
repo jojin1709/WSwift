@@ -78,7 +78,8 @@ export type RunKind =
   | { kind: "UsbipdBind"; busid: string }
   | { kind: "UsbipdAttach"; busid: string }
   | { kind: "SwiftBuild"; projectId: string }
-  | { kind: "SwiftRun"; projectId: string };
+  | { kind: "SwiftRun"; projectId: string }
+  | { kind: "XtoolBuild"; projectId: string };
 
 export interface StartRunRequest {
   kind: RunKind;
