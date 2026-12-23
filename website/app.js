@@ -48,6 +48,38 @@
     });
   });
 
+  // Auto-scroll style: parallax drift on the real captures as they pass.
+  gsap.utils.toArray(".media-frame img, .media-frame video").forEach((el) => {
+    gsap.fromTo(
+      el,
+      { y: 16 },
+      {
+        y: -16,
+        ease: "none",
+        scrollTrigger: {
+          trigger: el,
+          start: "top bottom",
+          end: "bottom top",
+          scrub: 0.6,
+        },
+      }
+    );
+  });
+
+  // Hero cards drift in alternating directions for depth.
+  gsap.utils.toArray(".hero-card").forEach((card, index) => {
+    gsap.to(card, {
+      y: index % 2 === 0 ? -8 : 8,
+      ease: "none",
+      scrollTrigger: {
+        trigger: ".hero",
+        start: "top top",
+        end: "bottom top",
+        scrub: 0.6,
+      },
+    });
+  });
+
   // App window parallax while the hero is on screen.
   gsap.to(".app-shot", {
     y: -14,

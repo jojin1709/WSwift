@@ -503,12 +503,50 @@ kbd {
   background: var(--ok);
 }
 
-.sparkle {
-  position: absolute;
-  right: 4%;
-  bottom: 10%;
-  color: rgba(231, 233, 238, 0.85);
-  font-size: 26px;
+/* Auto-scrolling tech strip */
+.marquee {
+  overflow: hidden;
+  border-block: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.015);
+  padding: 9px 0;
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marquee 32s linear infinite;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.marquee-track.reverse {
+  animation-direction: reverse;
+  animation-duration: 38s;
+  margin-top: 6px;
+  color: rgba(245, 158, 11, 0.75);
+}
+
+.marquee-track span {
+  padding-right: 24px;
+  white-space: nowrap;
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
 }
 
 /* Hero cards */
