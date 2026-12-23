@@ -13,6 +13,7 @@ import {
   Code2,
   Activity,
   Cloud,
+  Smartphone,
 } from "lucide-react";
 import type {
   DoctorCheckResult,
@@ -39,6 +40,9 @@ interface DoctorDashboardProps {
   onOpenFolder: (id: string) => void;
   onOpenEditor: () => void;
   onOpenCloudBuild: () => void;
+  onBuildLocalIos: () => void;
+  localBuildEnabled: boolean;
+  localBuildReason: string | null;
   onRecheckAll: () => void;
   onRecheckOne: (id: string) => void;
   onOpenWizard: (initialStep?: number) => void;
@@ -126,6 +130,9 @@ export function DoctorDashboard({
   onOpenFolder,
   onOpenEditor,
   onOpenCloudBuild,
+  onBuildLocalIos,
+  localBuildEnabled,
+  localBuildReason,
   onRecheckAll,
   onRecheckOne,
   onOpenWizard,
@@ -263,6 +270,16 @@ export function DoctorDashboard({
           </button>
           <button
             type="button"
+            disabled={!localBuildEnabled}
+            onClick={onBuildLocalIos}
+            title={localBuildEnabled ? "xtool dev build --ipa inside WSL" : (localBuildReason ?? undefined)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/50 bg-[var(--color-amber)]/12 px-3 py-1.5 text-xs font-semibold text-[var(--color-amber)] hover:bg-[var(--color-amber)]/20 disabled:opacity-40"
+          >
+            <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Build iOS app locally</span>
+          </button>
+          <button
+            type="button"
             disabled={!activeProject}
             onClick={onOpenCloudBuild}
             className="amber-glow inline-flex items-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-40"
@@ -271,6 +288,12 @@ export function DoctorDashboard({
             <span>Build on Cloud Mac</span>
           </button>
         </div>
+
+        {!localBuildEnabled && localBuildReason && (
+          <p className="w-full text-right text-[11px] text-[var(--color-warn)]">
+            Local iOS build disabled: {localBuildReason}
+          </p>
+        )}
       </div>
 
       {/* Header & Health Bar */}

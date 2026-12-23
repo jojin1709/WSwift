@@ -21,6 +21,7 @@ import {
   shouldNotifyBuildFinished,
   type BuildOutcome,
 } from "@/lib/buildNotification";
+import { localIosBuildAvailability } from "@/lib/localBuild";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -940,6 +941,16 @@ export function App() {
     }
   }, [activeProjectId, handleOpenFolder, lastSuccessfulCloudRunId, projects, pushToast]);
 
+  const handleLocalIosBuild = useCallback(() => {
+    if (!activeProjectId) return;
+    setLogsOpen(true);
+    void startRun({
+      kind: { kind: "XtoolBuild", projectId: activeProjectId },
+      projectId: activeProjectId,
+      historyKind: "build",
+    });
+  }, [activeProjectId, startRun]);
+
   const handleOpenWizard = useCallback((initialStep = 0) => {
     setWizardStep(initialStep);
     setWizardOpen(true);
@@ -995,6 +1006,11 @@ export function App() {
 
   const combinedError = doctorError ?? runError?.message ?? null;
 
+  const localBuildAvailability = localIosBuildAvailability(
+    checks,
+    activeProject !== null
+  );
+
   const requiredFailures = checks.filter(
     (c) => !OPTIONAL_CHECK_IDS.has(c.id) && c.status !== "ok"
   ).length;
@@ -1029,6 +1045,15 @@ export function App() {
         setActivePage("cloud");
         void handleStartCloudBuild();
       },
+    },
+    {
+      id: "build-local-ios",
+      label: "Build iOS app locally",
+      group: "Actions",
+      keywords: "xtool wsl ipa iphoneos offline",
+      disabled: !localBuildAvailability.enabled,
+      hint: localBuildAvailability.reason ?? undefined,
+      run: handleLocalIosBuild,
     },
     {
       id: "recheck-doctor",
@@ -1171,6 +1196,9 @@ export function App() {
                 onOpenFolder={(id) => void handleOpenFolder(id)}
                 onOpenEditor={() => setActivePage("editor")}
                 onOpenCloudBuild={() => setActivePage("cloud")}
+                onBuildLocalIos={handleLocalIosBuild}
+                localBuildEnabled={localBuildAvailability.enabled}
+                localBuildReason={localBuildAvailability.reason}
                 onRecheckAll={() => void handleRecheckAll()}
                 onRecheckOne={(id) => void handleRecheckOne(id)}
                 onOpenWizard={handleOpenWizard}
@@ -1228,6 +1256,9 @@ export function App() {
                 onOpenLogs={handleOpenHistoryLogs}
                 onOpenUrl={(url) => void handleOpenUrl(url)}
                 onRefresh={() => void refreshRunHistory()}
+                onBuildLocalIos={handleLocalIosBuild}
+                localBuildEnabled={localBuildAvailability.enabled}
+                localBuildReason={localBuildAvailability.reason}
               />
             )}
             {activePage === "devices" && (
@@ -1318,6 +1349,9 @@ export function App() {
             onAttachDevice={(busid) => void handleAttachDevice(busid)}
             cloudBuilding={cloudBuilding}
             onBuildCloud={() => setActivePage("cloud")}
+            onBuildLocalIos={handleLocalIosBuild}
+            localBuildEnabled={localBuildAvailability.enabled}
+            localBuildReason={localBuildAvailability.reason}
             onOpenFolderActive={() =>
               activeProject && void handleOpenFolder(activeProject.id)
             }

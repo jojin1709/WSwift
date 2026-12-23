@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ExternalLink,
+  Hammer,
   History,
   Loader2,
   RefreshCw,
@@ -17,6 +18,9 @@ interface BuildPageProps {
   onOpenLogs: (entry: RunHistoryEntry) => void;
   onOpenUrl: (url: string) => void;
   onRefresh: () => void;
+  onBuildLocalIos: () => void;
+  localBuildEnabled: boolean;
+  localBuildReason: string | null;
 }
 
 function formatDuration(secs: number | null): string {
@@ -65,6 +69,8 @@ function kindLabel(kind: string): string {
   switch (kind) {
     case "cloud":
       return "Cloud Mac";
+    case "build":
+      return "Local iOS build";
     case "wizard":
       return "Setup wizard";
     default:
@@ -83,6 +89,9 @@ export function BuildPage({
   onOpenLogs,
   onOpenUrl,
   onRefresh,
+  onBuildLocalIos,
+  localBuildEnabled,
+  localBuildReason,
 }: BuildPageProps) {
   const [kindFilter, setKindFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -121,14 +130,26 @@ export function BuildPage({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!localBuildEnabled}
+            onClick={onBuildLocalIos}
+            title={localBuildEnabled ? "xtool dev build --ipa inside WSL" : (localBuildReason ?? undefined)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/50 bg-[var(--color-amber)]/12 px-3 py-1.5 text-xs font-semibold text-[var(--color-amber)] hover:bg-[var(--color-amber)]/20 disabled:opacity-40"
+          >
+            <Hammer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Build iOS app locally</span>
+          </button>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       <div className="glass-card flex flex-wrap items-center gap-2 p-4">

@@ -24,6 +24,9 @@ interface SidebarProps {
   onAttachDevice: (busid: string) => void;
   cloudBuilding: boolean;
   onBuildCloud: () => void;
+  onBuildLocalIos: () => void;
+  localBuildEnabled: boolean;
+  localBuildReason: string | null;
   onOpenFolderActive: () => void;
   onOpenVsCodeActive: () => void;
   onRecheckDoctor: () => void;
@@ -41,6 +44,9 @@ export function Sidebar({
   onAttachDevice,
   cloudBuilding,
   onBuildCloud,
+  onBuildLocalIos,
+  localBuildEnabled,
+  localBuildReason,
   onOpenFolderActive,
   onOpenVsCodeActive,
   onRecheckDoctor,
@@ -248,6 +254,16 @@ export function Sidebar({
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>{cloudBuilding ? "Building on Cloud Mac..." : "Build on Cloud Mac"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!localBuildEnabled}
+            onClick={onBuildLocalIos}
+            title={localBuildEnabled ? "xtool dev build --ipa inside WSL" : (localBuildReason ?? undefined)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-amber)]/50 bg-[var(--color-amber)]/12 px-3 py-1.5 text-[11px] font-semibold text-[var(--color-amber)] hover:bg-[var(--color-amber)]/20 disabled:opacity-40"
+          >
+            <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Build iOS app locally</span>
           </button>
           <button
             type="button"
