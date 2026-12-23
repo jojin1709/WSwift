@@ -1277,12 +1277,18 @@ pub fn extract_artifact_zip(
                 AppError::new("UNZIP_FAILED", "Could not read entry in artifact zip.")
                     .with_raw(err.to_string())
             })?;
-            let entry_name = entry.name().to_string();
-            // Refuse symlink entries outright (unix mode file-type bits).
-            let is_symlink_entry = entry
-                .unix_mode()
-                .map(|mode| mode & 0o170000 == 0o120000)
-                .unwrap_or(false);
+            let entry_name = match entry.name() {
+                Ok(name) => name.into_owned(),
+                Err(_) => {
+                    need_cleanup(&created_files, &created_dirs);
+                    return Err(AppError::new(
+                        "UNSAFE_ARTIFACT",
+                        "Artifact contains an entry with an invalid (non-UTF-8) name.",
+                    ));
+                }
+            };
+            // Refuse symlink entries outright.
+            let is_symlink_entry = entry.is_symlink();
             if is_symlink_entry {
                 need_cleanup(&created_files, &created_dirs);
                 return Err(AppError::new(
@@ -1705,6 +1711,9 @@ mod tests {
                     if name_start + name_len <= bytes.len()
                         && &bytes[name_start..name_start + name_len] == link_name.as_bytes()
                     {
+                        // Host-OS byte (offset 5) must say Unix (3), or
+                        // zip 9's unix_mode() returns None (Windows writer).
+                        bytes[i + 5] = 3;
                         let mode: u32 = 0o120777 << 16;
                         bytes[i + 38..i + 42].copy_from_slice(&mode.to_le_bytes());
                     }

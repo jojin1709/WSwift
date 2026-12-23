@@ -7,7 +7,7 @@ generated from `package-lock.json` (npm) and `cargo metadata` (crates.io) on 202
 ## License compatibility with AGPL-3.0
 
 - npm packages (241 unique name@version): MIT ×192, Apache-2.0 OR MIT ×13, MPL-2.0 ×12, ISC ×7, Apache-2.0 ×6, MIT OR Apache-2.0 ×2, BSD-2-Clause ×2, BlueOak-1.0.0 ×2, BSD-3-Clause ×2, CC-BY-4.0 ×1, (MPL-2.0 OR Apache-2.0) ×1, 0BSD ×1.
-- crates.io packages (495): MIT OR Apache-2.0 ×218, MIT ×117, Apache-2.0 OR MIT ×50, Unicode-3.0 ×18, Zlib OR Apache-2.0 OR MIT ×17, MIT/Apache-2.0 ×16, MPL-2.0 ×5, ISC ×5, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT ×5, Unlicense OR MIT ×4, BSD-3-Clause ×4, Apache-2.0/MIT ×3, MIT OR Apache-2.0 OR Zlib ×3, Apache-2.0 ×3, Zlib ×2, Apache-2.0 OR ISC OR MIT ×2, MIT OR Zlib OR Apache-2.0 ×2, BSD-3-Clause OR MIT OR Apache-2.0 ×2, MIT OR Apache-2.0 OR LGPL-2.1-or-later ×2, Unlicense/MIT ×2, BSD-2-Clause OR Apache-2.0 OR MIT ×2, 0BSD OR MIT OR Apache-2.0 ×1, BSD-3-Clause AND MIT ×1, BSD-3-Clause/MIT ×1, Apache-2.0 AND MIT ×1, CC0-1.0 OR MIT-0 OR Apache-2.0 ×1, Apache-2.0 / MIT ×1, CC0-1.0 ×1, Apache-2.0 AND ISC ×1, Apache-2.0 OR BSL-1.0 ×1, Apache-2.0 WITH LLVM-exception ×1, (MIT OR Apache-2.0) AND Unicode-3.0 ×1, CDLA-Permissive-2.0 ×1, AGPL-3.0-only ×1.
+- crates.io packages (496): MIT OR Apache-2.0 ×216, MIT ×120, Apache-2.0 OR MIT ×51, Unicode-3.0 ×18, Zlib OR Apache-2.0 OR MIT ×17, MIT/Apache-2.0 ×16, MPL-2.0 ×5, ISC ×5, Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT ×5, Unlicense OR MIT ×4, BSD-3-Clause ×4, Apache-2.0/MIT ×3, MIT OR Apache-2.0 OR Zlib ×3, Apache-2.0 ×3, CC0-1.0 OR MIT-0 OR Apache-2.0 ×2, Zlib ×2, Apache-2.0 OR ISC OR MIT ×2, MIT OR Zlib OR Apache-2.0 ×2, BSD-3-Clause OR MIT OR Apache-2.0 ×2, MIT OR Apache-2.0 OR LGPL-2.1-or-later ×2, Unlicense/MIT ×2, 0BSD OR MIT OR Apache-2.0 ×1, BSD-3-Clause AND MIT ×1, BSD-3-Clause/MIT ×1, Apache-2.0 AND MIT ×1, Apache-2.0 / MIT ×1, CC0-1.0 ×1, Apache-2.0 AND ISC ×1, Apache-2.0 OR BSL-1.0 ×1, Apache-2.0 WITH LLVM-exception ×1, (MIT OR Apache-2.0) AND Unicode-3.0 ×1, CDLA-Permissive-2.0 ×1, AGPL-3.0-only ×1.
 
 No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license expressions were detected in the resolved dependency set. Permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, MPL-2.0) are compatible with AGPL-3.0 distribution by inclusion.
 
@@ -262,12 +262,10 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | Package | Version | License |
 | --- | --- | --- |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
-| ahash | 0.8.17 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
-| arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | async-broadcast | 0.7.2 | MIT OR Apache-2.0 |
 | async-channel | 2.5.0 | Apache-2.0 OR MIT |
 | async-executor | 1.14.1 | Apache-2.0 OR MIT |
@@ -313,6 +311,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | combine | 4.6.10 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT |
+| constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | cookie | 0.18.4 | MIT OR Apache-2.0 |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
@@ -332,7 +331,6 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | dashmap | 6.2.1 | MIT |
 | dbus | 0.9.12 | Apache-2.0/MIT |
 | deranged | 0.5.9 | MIT OR Apache-2.0 |
-| derive_arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | derive_more | 2.1.1 | MIT |
 | derive_more-impl | 2.1.1 | MIT |
 | digest | 0.11.3 | MIT OR Apache-2.0 |
@@ -405,7 +403,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | hashbrown | 0.12.3 | MIT OR Apache-2.0 |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 |
-| hashlink | 0.9.1 | MIT OR Apache-2.0 |
+| hashlink | 0.12.3 | MIT OR Apache-2.0 |
 | heck | 0.5.0 | MIT OR Apache-2.0 |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 |
 | hex | 0.4.3 | MIT OR Apache-2.0 |
@@ -458,7 +456,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | libdbus-sys | 0.2.7 | Apache-2.0/MIT |
 | libloading | 0.9.1 | ISC |
 | libredox | 0.1.25 | MIT |
-| libsqlite3-sys | 0.30.1 | MIT |
+| libsqlite3-sys | 0.39.1 | MIT |
 | link-section | 0.19.5 | Apache-2.0 OR MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | litemap | 0.8.3 | Unicode-3.0 |
@@ -477,6 +475,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | ndk-context | 0.1.1 | MIT OR Apache-2.0 |
 | ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 |
 | new_debug_unreachable | 1.0.6 | MIT |
+| nix | 0.32.0 | MIT |
 | notify | 7.0.0 | CC0-1.0 |
 | notify-types | 1.0.1 | MIT OR Apache-2.0 |
 | num_enum | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 |
@@ -546,7 +545,8 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | reqwest | 0.13.5 | MIT OR Apache-2.0 |
 | rfd | 0.18.0 | MIT |
 | ring | 0.17.14 | Apache-2.0 AND ISC |
-| rusqlite | 0.32.1 | MIT |
+| rsqlite-vfs | 0.2.0 | MIT |
+| rusqlite | 0.41.1 | MIT |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | rustc-hash | 2.1.5 | Apache-2.0 OR MIT |
 | rustix | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -585,6 +585,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | socket2 | 0.6.7 | MIT OR Apache-2.0 |
 | soup3 | 0.9.0 | MIT |
 | soup3-sys | 0.9.0 | MIT |
+| sqlite-wasm-rs | 0.6.3 | MIT |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 |
 | static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib |
 | string_cache | 0.11.0 | MIT OR Apache-2.0 |
@@ -643,6 +644,7 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | tracing-core | 0.1.37 | MIT |
 | tray-icon | 0.27.0 | MIT OR Apache-2.0 |
 | try-lock | 0.2.5 | MIT |
+| typed-path | 0.13.0 | MIT OR Apache-2.0 |
 | typeid | 1.0.3 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | uds_windows | 1.2.1 | MIT |
@@ -741,15 +743,14 @@ No GPL-2.0-only / LGPL-2.1-only (or otherwise AGPL-incompatible) license express
 | zbus_macros | 5.19.0 | MIT |
 | zbus_names | 4.3.5 | MIT |
 | zcheapstr | 1.4.0 | MIT |
-| zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
-| zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zerofrom | 0.1.8 | Unicode-3.0 |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT |
+| zeroize_derive | 1.5.0 | Apache-2.0 OR MIT |
 | zerotrie | 0.2.5 | Unicode-3.0 |
 | zerovec | 0.11.9 | Unicode-3.0 |
 | zerovec-derive | 0.11.7 | Unicode-3.0 |
-| zip | 2.6.1 | MIT |
+| zip | 9.10.1 | MIT |
 | zlib-rs | 0.6.10 | Zlib |
 | zmij | 1.0.23 | MIT |
 | zopfli | 0.8.4 | Apache-2.0 |
