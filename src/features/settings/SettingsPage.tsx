@@ -13,6 +13,7 @@ import {
   getAppInfo,
   isAppError,
   openExternalUrl,
+  openLogsFolder,
   pickFolder,
   type AppError,
   type AppSettings,
@@ -100,12 +101,16 @@ export function SettingsPage({
     return [...options];
   }, [settings.wslDistro, distroDraft]);
 
-  const runSave = async (what: string, action: () => Promise<void>) => {
+  const runSave = async (
+    what: string,
+    action: () => Promise<void>,
+    successNote?: string
+  ) => {
     setPanelError(null);
     setSavedNote(null);
     try {
       await action();
-      setSavedNote(`${what} saved.`);
+      setSavedNote(successNote ?? `${what} saved.`);
     } catch (err) {
       setPanelError(toPanelError(err, `Could not save ${what.toLowerCase()}.`));
     }
@@ -388,6 +393,16 @@ export function SettingsPage({
             className="rounded-[var(--radius-button)] border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
           >
             LinkedIn
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void runSave("Logs folder", () => openLogsFolder(), "Logs folder opened.")
+            }
+            className="inline-flex items-center gap-1 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Open logs folder</span>
           </button>
         </div>
         <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">

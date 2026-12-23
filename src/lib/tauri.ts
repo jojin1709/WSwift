@@ -230,6 +230,10 @@ export function formatAppError(err: unknown, fallbackMessage: string): string {
   return parts.join("\n");
 }
 
+export async function openLogsFolder(): Promise<void> {
+  return invoke<void>("open_logs_folder");
+}
+
 export async function translateError(err: AppError): Promise<TranslatedError> {
   return invoke<TranslatedError>("translate_error", { err });
 }

@@ -4,7 +4,7 @@ pub mod process;
 pub mod project;
 pub mod wsl;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::models::{AppError, AppInfo, AppSettings, TranslatedError};
 use crate::services::db::{
@@ -94,6 +94,36 @@ pub fn set_app_setting(
 ) -> Result<(), AppError> {
     let normalized = validate_setting(&key, &value)?;
     db.set_setting(&key, &normalized)
+}
+
+/// Creates the app logs folder (`<app-data>/logs`, where `panic.log`
+/// lives) and opens it in File Explorer.
+#[tauri::command]
+pub fn open_logs_folder(app: AppHandle) -> Result<(), AppError> {
+    let logs_dir = app
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("logs"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("logs"));
+    std::fs::create_dir_all(&logs_dir).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not create the logs folder.").with_raw(err.to_string())
+    })?;
+    let clean = crate::services::paths::clean_path(&logs_dir);
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&clean)
+            .spawn()
+            .map_err(|err| {
+                AppError::new("OPEN_FOLDER_FAILED", "Could not open the logs folder.")
+                    .with_raw(err.to_string())
+            })?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = clean;
+    }
+    Ok(())
 }
 
 /// Translates any error into plain English for the "Fix it" panel.

@@ -2,7 +2,8 @@ pub mod commands;
 pub mod models;
 pub mod services;
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use tauri::Manager;
 
@@ -11,8 +12,87 @@ use services::db::{Database, SETTING_ACTIVE_PROJECT, SETTING_WSL_DISTRO, SETTING
 use services::runner::ProcessRunner;
 use services::watcher::ProjectWatcher;
 
+const APP_IDENTIFIER: &str = "com.jojin.wswift";
+
+/// Default app-data directory without a Tauri `AppHandle` (for the panic
+/// hook, which must be installed before the builder exists).
+fn default_app_data_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.is_empty() {
+            return PathBuf::from(appdata).join(APP_IDENTIFIER);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            #[cfg(target_os = "macos")]
+            return PathBuf::from(home)
+                .join("Library/Application Support")
+                .join(APP_IDENTIFIER);
+            #[cfg(not(target_os = "macos"))]
+            return PathBuf::from(home)
+                .join(".local/share")
+                .join(APP_IDENTIFIER);
+        }
+    }
+    PathBuf::from(".")
+}
+
+/// Redacts secret-looking material from a panic message: the GitHub token
+/// when available from the keyring, plus verbatim path prefixes.
+pub fn redact_panic_text(text: &str, token: Option<&str>) -> String {
+    crate::commands::github::redact_secrets(text, token, None).replace(r"\\?\", "")
+}
+
+/// Formats one panic record for `logs/panic.log`.
+pub fn format_panic_record(
+    message: &str,
+    location: Option<(&str, u32, u32)>,
+    unix_secs: i64,
+) -> String {
+    let loc = location
+        .map(|(file, line, col)| format!(" ({file}:{line}:{col})"))
+        .unwrap_or_default();
+    format!("--- panic at unix:{unix_secs}{loc} ---\n{message}\n")
+}
+
+fn write_panic_log(dir: &Path, record: &str) -> std::io::Result<()> {
+    let logs_dir = dir.join("logs");
+    std::fs::create_dir_all(&logs_dir)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir.join("panic.log"))?;
+    file.write_all(record.as_bytes())
+}
+
+/// Installs a panic hook that appends a redacted record to
+/// `<app-data>/logs/panic.log`, then chains to the previous hook.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Box<dyn Any>".to_string()
+        };
+        let token = keyring::Entry::new("wswift", "github-token")
+            .ok()
+            .and_then(|entry| entry.get_password().ok());
+        let redacted = redact_panic_text(&payload, token.as_deref());
+        let location = info
+            .location()
+            .map(|loc| (loc.file(), loc.line(), loc.column()));
+        let record = format_panic_record(&redacted, location, crate::services::db::now_unix_secs());
+        let _ = write_panic_log(&default_app_data_dir(), &record);
+        previous(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -62,6 +142,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::translate_error,
+            commands::open_logs_folder,
             commands::get_app_settings,
             commands::set_app_setting,
             commands::process::start_run,
@@ -107,6 +188,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod capability_tests {
+    #[test]
+    fn panic_text_is_redacted_and_formatted() {
+        let token = "ghp_supersecret";
+        let redacted = crate::redact_panic_text(&format!("boom token={token}"), Some(token));
+        assert!(!redacted.contains(token), "token leaked: {redacted}");
+        assert!(redacted.contains("***"));
+
+        let record = crate::format_panic_record(
+            "index out of bounds",
+            Some(("src/services/db.rs", 42, 7)),
+            1_700_000_000,
+        );
+        assert!(record.contains("unix:1700000000"), "{record}");
+        assert!(record.contains("db.rs:42:7"), "{record}");
+        assert!(record.contains("index out of bounds"), "{record}");
+    }
+
+    #[test]
+    fn write_panic_log_appends_under_logs_dir() {
+        let dir = std::env::temp_dir().join(format!("wswift_panic_log_{}", uuid::Uuid::new_v4()));
+        crate::write_panic_log(&dir, "first\n").unwrap();
+        crate::write_panic_log(&dir, "second\n").unwrap();
+        let content = std::fs::read_to_string(dir.join("logs/panic.log")).unwrap();
+        assert_eq!(content, "first\nsecond\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Release versioning (Phase 6d step 1): package.json, Cargo.toml and
     /// tauri.conf.json must all carry the same version, matching the
     /// `CARGO_PKG_VERSION` that Settings → About displays via `get_app_info`.
