@@ -35,9 +35,9 @@ pub fn seal_box(plaintext: &[u8], recipient_pk: &[u8; 32]) -> Result<Vec<u8>, Ap
     let nonce_bytes = seal_nonce(ephemeral_pk.as_bytes(), recipient_pk);
     let nonce = GenericArray::from_slice(&nonce_bytes);
     let cipher = SalsaBox::new(&recipient, &ephemeral_sk);
-    let ciphertext = cipher.encrypt(nonce, plaintext).map_err(|_| {
-        AppError::new("CRYPTO_FAILED", "Could not encrypt the secret for GitHub.")
-    })?;
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext)
+        .map_err(|_| AppError::new("CRYPTO_FAILED", "Could not encrypt the secret for GitHub."))?;
     let mut out = Vec::with_capacity(32 + ciphertext.len());
     out.extend_from_slice(ephemeral_pk.as_bytes());
     out.extend_from_slice(&ciphertext);
@@ -75,9 +75,10 @@ mod tests {
     // expected sealed-box format.
     #[test]
     fn matches_libsodium_sealed_box_vector() {
-        let sk: [u8; 32] = from_hex("c55d2876f4421a22e85822eae532ec40b28c5258cbcb371b9053ec13df259c17")
-            .try_into()
-            .unwrap();
+        let sk: [u8; 32] =
+            from_hex("c55d2876f4421a22e85822eae532ec40b28c5258cbcb371b9053ec13df259c17")
+                .try_into()
+                .unwrap();
         let ciphertext = from_hex(
             "015ac444347cdbc991a9bdf160e87b8e4f924174b0b91d7a7b28aaa5e2a47e66\
              9ba9ad60c23ba09430fb6bfa7e0c569229a1d6f96123b47475b405f11ce00e08\

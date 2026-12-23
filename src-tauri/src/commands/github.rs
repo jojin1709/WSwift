@@ -340,6 +340,266 @@ fn map_github_status_error(status: StatusCode, body: &str) -> AppError {
     }
 }
 
+/// Optional signing secrets the cloud workflow reads (see generate_workflow_yaml).
+pub const SIGNING_SECRET_NAMES: &[&str] = &[
+    "APPLE_CERT_P12_BASE64",
+    "APPLE_CERT_PASSWORD",
+    "APPLE_PROVISION_PROFILE_BASE64",
+];
+
+/// Per-secret size cap (GitHub allows 48 MB; signing material is tiny).
+pub const MAX_SIGNING_SECRET_BYTES: u64 = 5 * 1024 * 1024;
+
+pub fn validate_signing_secret_name(name: &str) -> Result<(), AppError> {
+    if SIGNING_SECRET_NAMES.contains(&name) {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "INVALID_SECRET_NAME",
+            format!("'{name}' is not a signing secret WSwift manages."),
+        ))
+    }
+}
+
+fn read_secret_file(path: &str) -> Result<Vec<u8>, AppError> {
+    let meta = std::fs::metadata(path.trim()).map_err(|err| {
+        AppError::new("FILE_NOT_FOUND", "That signing file could not be found.")
+            .with_raw(err.to_string())
+    })?;
+    if meta.len() > MAX_SIGNING_SECRET_BYTES {
+        return Err(AppError::new(
+            "FILE_TOO_LARGE",
+            "That signing file is larger than 5 MB.",
+        ));
+    }
+    std::fs::read(path.trim()).map_err(|err| {
+        AppError::new("READ_FAILED", "Could not read the signing file.").with_raw(err.to_string())
+    })
+}
+
+async fn get_actions_public_key(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<(String, [u8; 32]), AppError> {
+    let resp = client
+        .get(format!(
+            "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/secrets/public-key"
+        ))
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach api.github.com.")
+                .with_raw(err.to_string())
+        })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(map_github_status_error(status, &body));
+    }
+    let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
+    let key_id = parsed
+        .get("key_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::new("GITHUB_API_ERROR", "GitHub did not return a key id."))?
+        .to_string();
+    let key_b64 = parsed
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::new("GITHUB_API_ERROR", "GitHub did not return a public key."))?;
+    use base64::Engine as _;
+    let key_bytes = base64::engine::general_purpose::STANDARD
+        .decode(key_b64)
+        .map_err(|err| {
+            AppError::new("GITHUB_API_ERROR", "GitHub returned an invalid public key.")
+                .with_raw(err.to_string())
+        })?;
+    let key: [u8; 32] = key_bytes.try_into().map_err(|_| {
+        AppError::new(
+            "GITHUB_API_ERROR",
+            "GitHub's public key has the wrong length.",
+        )
+    })?;
+    Ok((key_id, key))
+}
+
+/// Encrypts `value` with libsodium sealed-box and uploads it as an
+/// Actions secret. The plaintext never leaves this process otherwise.
+#[allow(clippy::too_many_arguments)] // one coherent API call (repo, name, value, key)
+async fn put_actions_secret(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    name: &str,
+    value: &[u8],
+    key_id: &str,
+    recipient_key: &[u8; 32],
+) -> Result<(), AppError> {
+    validate_signing_secret_name(name)?;
+    let sealed = crate::services::sealedbox::seal_box(value, recipient_key)?;
+    use base64::Engine as _;
+    let encrypted_value = base64::engine::general_purpose::STANDARD.encode(sealed);
+    let resp = client
+        .put(format!(
+            "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/secrets/{name}"
+        ))
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .json(&json!({ "encrypted_value": encrypted_value, "key_id": key_id }))
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach api.github.com.")
+                .with_raw(err.to_string())
+        })?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(map_github_status_error(status, &body));
+    }
+    Ok(())
+}
+
+async fn list_actions_secret_names(
+    client: &Client,
+    token: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<Vec<String>, AppError> {
+    let resp = client
+        .get(format!(
+            "{GITHUB_API_BASE}/repos/{owner}/{repo}/actions/secrets"
+        ))
+        .header(USER_AGENT, "WSwift")
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|err| {
+            AppError::new("NETWORK_ERROR", "Could not reach api.github.com.")
+                .with_raw(err.to_string())
+        })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(map_github_status_error(status, &body));
+    }
+    let parsed: Value = serde_json::from_str(&body).unwrap_or_default();
+    Ok(parsed
+        .get("secrets")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.get("name").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// Which WSwift-managed signing secrets exist in the linked repo.
+#[tauri::command]
+pub async fn list_signing_secrets(
+    db: State<'_, Database>,
+    project_id: String,
+) -> Result<Vec<String>, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+    let names = list_actions_secret_names(&client, &token, &owner, &repo).await?;
+    Ok(names
+        .into_iter()
+        .filter(|n| SIGNING_SECRET_NAMES.contains(&n.as_str()))
+        .collect())
+}
+
+/// Uploads optional signing material (p12 + password + provisioning
+/// profile) to the linked repo's Actions secrets. Values are sealed-box
+/// encrypted; they are never stored or logged locally.
+#[tauri::command]
+pub async fn upload_signing_secrets(
+    db: State<'_, Database>,
+    project_id: String,
+    p12_path: Option<String>,
+    cert_password: Option<String>,
+    profile_path: Option<String>,
+) -> Result<Vec<String>, AppError> {
+    let project = db.get_project(&project_id)?.ok_or_else(|| {
+        AppError::new("PROJECT_NOT_FOUND", "Project is not registered in WSwift.")
+    })?;
+    let repo_slug = project
+        .github_repo
+        .ok_or_else(|| AppError::new("NO_REPO_LINKED", "Link a GitHub repository first."))?;
+    let (owner, repo) = validate_repo_slug(&repo_slug)?;
+    let token = read_token_from_keyring()?;
+    let client = http_client()?;
+    let (key_id, key) = get_actions_public_key(&client, &token, &owner, &repo).await?;
+
+    let mut uploaded = Vec::new();
+    if let Some(path) = p12_path.filter(|p| !p.trim().is_empty()) {
+        let bytes = read_secret_file(&path)?;
+        put_actions_secret(
+            &client,
+            &token,
+            &owner,
+            &repo,
+            "APPLE_CERT_P12_BASE64",
+            &bytes,
+            &key_id,
+            &key,
+        )
+        .await?;
+        uploaded.push("APPLE_CERT_P12_BASE64".to_string());
+    }
+    if let Some(password) = cert_password.filter(|p| !p.is_empty()) {
+        put_actions_secret(
+            &client,
+            &token,
+            &owner,
+            &repo,
+            "APPLE_CERT_PASSWORD",
+            password.as_bytes(),
+            &key_id,
+            &key,
+        )
+        .await?;
+        uploaded.push("APPLE_CERT_PASSWORD".to_string());
+    }
+    if let Some(path) = profile_path.filter(|p| !p.trim().is_empty()) {
+        let bytes = read_secret_file(&path)?;
+        put_actions_secret(
+            &client,
+            &token,
+            &owner,
+            &repo,
+            "APPLE_PROVISION_PROFILE_BASE64",
+            &bytes,
+            &key_id,
+            &key,
+        )
+        .await?;
+        uploaded.push("APPLE_PROVISION_PROFILE_BASE64".to_string());
+    }
+    if uploaded.is_empty() {
+        return Err(AppError::new(
+            "EMPTY_SECRET",
+            "Choose a .p12 file, a provisioning profile, or enter the certificate password first.",
+        ));
+    }
+    Ok(uploaded)
+}
+
 pub const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 pub const GITHUB_ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 
@@ -2294,6 +2554,31 @@ mod tests {
             parse_device_token_response(&serde_json::json!({"error": "incorrect_client_credentials", "error_description": "bad client"})),
             DeviceTokenOutcome::Failed(msg) if msg == "bad client"
         ));
+    }
+
+    #[test]
+    fn validates_signing_secret_names() {
+        for name in SIGNING_SECRET_NAMES {
+            assert!(validate_signing_secret_name(name).is_ok(), "{name}");
+        }
+        assert!(validate_signing_secret_name("GITHUB_TOKEN").is_err());
+        assert!(validate_signing_secret_name("../x").is_err());
+        assert!(validate_signing_secret_name("").is_err());
+    }
+
+    #[test]
+    fn reads_secret_files_and_rejects_missing_ones() {
+        let dir = std::env::temp_dir().join(format!("wswift_secret_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("cert.p12");
+        std::fs::write(&ok, b"p12-bytes").unwrap();
+        assert_eq!(
+            read_secret_file(&ok.to_string_lossy()).unwrap(),
+            b"p12-bytes"
+        );
+        let missing = read_secret_file(&dir.join("missing.p12").to_string_lossy()).unwrap_err();
+        assert_eq!(missing.code, "FILE_NOT_FOUND");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

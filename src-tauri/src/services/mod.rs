@@ -3,6 +3,6 @@ pub mod db;
 pub mod errors;
 pub mod paths;
 pub mod pins;
-pub mod sealedbox;
 pub mod runner;
+pub mod sealedbox;
 pub mod watcher;
