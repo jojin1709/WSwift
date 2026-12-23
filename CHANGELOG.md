@@ -4,6 +4,35 @@ All notable changes to WSwift are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). WSwift is
 **open source (AGPL-3.0)** — see `LICENSE`.
 
+## [0.3.0] — 2026-12-23
+
+Cloud Preview: see your app's UI without a Mac, from a GitHub macOS runner.
+
+### Added
+
+- **Cloud Preview** (`wswift-preview.yml`): builds the SwiftPM app for the iOS
+  Simulator on `macos-latest`, launches it with `simctl`, and uploads a
+  screenshot + short screen recording (`simulator-preview` artifact).
+- **Preview page** (rail camera icon): live run steps, in-app screenshot/video
+  viewer, the commit and time of each preview, and the **last 5 previews kept**
+  per project in `build/preview/` (older ones are pruned automatically).
+- **Preview in cloud** buttons on the Dashboard, command palette and Build page,
+  with cancel and run-history recording.
+- Preview error translation (workflow not on GitHub yet, no preview artifact,
+  simulator boot failure).
+
+### Changed
+
+- GitHub Actions updated to the latest majors (checkout v7, setup-node v7,
+  upload-artifact v7, action-gh-release v3); CI uses the latest Node LTS and
+  `package.json` declares an engines floor (`>=22`).
+
+### Limits
+
+- The preview is a screenshot + a short video, **not an interactive simulator**.
+  It takes about **3 minutes** and uses macOS runner minutes (**10x** on
+  private repos, free on public ones).
+
 ## [0.2.0] — 2026-12-23
 
 Local iOS builds now work end-to-end on Windows (no Mac), plus reliability and

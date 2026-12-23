@@ -1,6 +1,6 @@
 [package]
 name = "wswift"
-version = "0.2.0"
+version = "0.3.0"
 description = "Windows desktop command center for writing Swift and building/shipping iOS and Windows apps without a Mac."
 authors = ["JOJIN JOHN"]
 license = "AGPL-3.0-only"
