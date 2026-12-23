@@ -861,10 +861,10 @@ mod tests {
         let dest_parent = base.join("wswift-projects");
         let moved = relocate_project(&db, &project, &dest_parent).unwrap();
         let new_dir = Path::new(&moved.path);
-        assert_eq!(
-            new_dir,
-            crate::services::paths::clean_path(&dest_parent.join("HelloSwift"))
-        );
+        // Compare canonical forms: TEMP may be an 8.3 short path on CI.
+        let expected_dir =
+            crate::services::paths::canonical_clean(&dest_parent.join("HelloSwift")).unwrap();
+        assert_eq!(new_dir, expected_dir);
         assert!(new_dir.join("Package.swift").is_file());
         assert!(new_dir.join("Sources").join("A.swift").is_file());
         assert!(
