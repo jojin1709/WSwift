@@ -4,9 +4,12 @@ import Editor, { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import { Save, FileCode2, Loader2, RefreshCw } from "lucide-react";
 import {
+  clearEditorDraft,
   isAppError,
   listProjectFiles,
+  loadEditorDraft,
   readProjectFile,
+  saveEditorDraft,
   writeProjectFile,
   type Project,
   type ProjectFileEntry,
@@ -38,8 +41,28 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draftRestoreContent, setDraftRestoreContent] = useState<string | null>(null);
 
   const isDirty = selectedFile !== null && content !== savedContent;
+
+  const applyLoadedFile = useCallback(
+    async (entry: ProjectFileEntry, text: string) => {
+      setSelectedFile(entry);
+      setContent(text);
+      setSavedContent(text);
+      setDraftRestoreContent(null);
+      if (!project) return;
+      try {
+        const draft = await loadEditorDraft(project.id, entry.path);
+        if (draft !== null && draft !== text) {
+          setDraftRestoreContent(draft);
+        }
+      } catch {
+        // Draft restore is best-effort (unavailable outside Tauri runtime).
+      }
+    },
+    [project]
+  );
 
   const refreshFiles = useCallback(async () => {
     if (!project) {
@@ -56,9 +79,7 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
         const preferred =
           list.find((f) => f.name.endsWith(".swift")) ?? list[0];
         const text = await readProjectFile(project.id, preferred.path);
-        setSelectedFile(preferred);
-        setContent(text);
-        setSavedContent(text);
+        await applyLoadedFile(preferred, text);
       }
     } catch (err) {
       setError(isAppError(err) ? err.message : "Could not list project files.");
@@ -71,19 +92,26 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
     setSelectedFile(null);
     setContent("");
     setSavedContent("");
+    setDraftRestoreContent(null);
     void refreshFiles();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project?.id]);
 
   const handleOpenFile = async (entry: ProjectFileEntry) => {
     if (!project) return;
+    // Flush a pending draft for the file we're leaving before switching.
+    if (isDirty && selectedFile) {
+      try {
+        await saveEditorDraft(project.id, selectedFile.path, content);
+      } catch {
+        // Best-effort; the autosave timer may already have saved it.
+      }
+    }
     setLoading(true);
     setError(null);
     try {
       const text = await readProjectFile(project.id, entry.path);
-      setSelectedFile(entry);
-      setContent(text);
-      setSavedContent(text);
+      await applyLoadedFile(entry, text);
     } catch (err) {
       setError(isAppError(err) ? err.message : "Could not read file.");
     } finally {
@@ -98,12 +126,24 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
     try {
       await writeProjectFile(project.id, selectedFile.path, content);
       setSavedContent(content);
+      setDraftRestoreContent(null);
+      void clearEditorDraft(project.id, selectedFile.path).catch(() => {});
     } catch (err) {
       setError(isAppError(err) ? err.message : "Could not save file.");
     } finally {
       setSaving(false);
     }
   }, [project, selectedFile, content, saving]);
+
+  // Crash safety: autosave a dirty draft to the app-data drafts folder
+  // (never into the project) a few seconds after the last edit.
+  useEffect(() => {
+    if (!project || !selectedFile || !isDirty) return;
+    const timer = window.setTimeout(() => {
+      void saveEditorDraft(project.id, selectedFile.path, content).catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [content, isDirty, project, selectedFile]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -198,6 +238,36 @@ export function QuickEditor({ project, fontSize = 13, wordWrap = false }: QuickE
             <span>Save (Ctrl+S)</span>
           </button>
         </div>
+
+        {draftRestoreContent !== null && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-amber)]/40 bg-[var(--color-amber)]/10 px-3 py-1.5 text-xs text-[var(--color-text)]">
+            <span>Restore unsaved changes from last session?</span>
+            <span className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setContent(draftRestoreContent);
+                  setDraftRestoreContent(null);
+                }}
+                className="rounded-[var(--radius-button)] bg-[var(--color-amber)] px-2.5 py-1 text-[11px] font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)]"
+              >
+                Restore unsaved changes
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftRestoreContent(null);
+                  if (project && selectedFile) {
+                    void clearEditorDraft(project.id, selectedFile.path).catch(() => {});
+                  }
+                }}
+                className="rounded-[var(--radius-button)] border border-[var(--color-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-muted)] hover:bg-white/10 hover:text-[var(--color-text)]"
+              >
+                Discard
+              </button>
+            </span>
+          </div>
+        )}
 
         {error && (
           <div className="border-b border-[var(--color-error)]/40 bg-[var(--color-error)]/10 px-3 py-1.5 text-xs text-[var(--color-error)]">

@@ -401,6 +401,25 @@ export async function writeProjectFile(
   return invoke<void>("write_project_file", { projectId, path, content });
 }
 
+export async function saveEditorDraft(
+  projectId: string,
+  path: string,
+  content: string
+): Promise<void> {
+  return invoke<void>("save_editor_draft", { projectId, path, content });
+}
+
+export async function loadEditorDraft(
+  projectId: string,
+  path: string
+): Promise<string | null> {
+  return invoke<string | null>("load_editor_draft", { projectId, path });
+}
+
+export async function clearEditorDraft(projectId: string, path: string): Promise<void> {
+  return invoke<void>("clear_editor_draft", { projectId, path });
+}
+
 export async function saveGithubToken(token: string): Promise<GitHubAuthStatus> {
   return invoke<GitHubAuthStatus>("save_github_token", { token });
 }

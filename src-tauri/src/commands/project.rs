@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::process::Command;
 use uuid::Uuid;
 
@@ -472,6 +472,119 @@ pub fn write_project_file(
     })
 }
 
+/// Stable (non-randomized) FNV-1a hash used for draft file names, so a
+/// draft saved in one session is found again in the next.
+pub fn draft_file_name(canonical_path: &Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in canonical_path.to_string_lossy().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("draft-{hash:016x}.txt")
+}
+
+/// Draft file body: the cleaned canonical path on line 1 (so a stale or
+/// mismatched draft is never applied to the wrong file), then the exact
+/// draft content.
+pub fn encode_draft(clean_path: &str, content: &str) -> String {
+    format!("{clean_path}\n{content}")
+}
+
+pub fn decode_draft(text: &str, expected_clean_path: &str) -> Option<String> {
+    let (first_line, rest) = text.split_once('\n')?;
+    if first_line.trim_end_matches('\r') != expected_clean_path {
+        return None;
+    }
+    Some(rest.to_string())
+}
+
+fn editor_drafts_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("editor-drafts"))
+        .unwrap_or_else(|_| PathBuf::from("editor-drafts"))
+}
+
+fn write_draft_atomic(dir: &Path, file_name: &str, body: &str) -> Result<(), AppError> {
+    std::fs::create_dir_all(dir).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not create the drafts folder.")
+            .with_raw(err.to_string())
+    })?;
+    let tmp = dir.join(format!("{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, body).map_err(|err| {
+        AppError::new("WRITE_FAILED", "Could not save the editor draft.").with_raw(err.to_string())
+    })?;
+    let dest = dir.join(file_name);
+    if std::fs::rename(&tmp, &dest).is_err() {
+        // Fall back to a direct write if rename-over-existing failed.
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&dest, body).map_err(|err| {
+            AppError::new("WRITE_FAILED", "Could not save the editor draft.")
+                .with_raw(err.to_string())
+        })?;
+    }
+    Ok(())
+}
+
+/// Autosaves one unsaved editor draft into the app-data drafts folder
+/// (never into the project). The path is validated inside the project.
+#[tauri::command]
+pub fn save_editor_draft(
+    app: AppHandle,
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+    content: String,
+) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let valid = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
+    let clean = clean_path_str(&valid.to_string_lossy());
+    let body = encode_draft(&clean, &content);
+    write_draft_atomic(&editor_drafts_dir(&app), &draft_file_name(&valid), &body)
+}
+
+/// Loads a saved draft for a file, if one exists and matches that file.
+#[tauri::command]
+pub fn load_editor_draft(
+    app: AppHandle,
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<Option<String>, AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let valid = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
+    let draft_path = editor_drafts_dir(&app).join(draft_file_name(&valid));
+    if !draft_path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&draft_path).map_err(|err| {
+        AppError::new("READ_FAILED", "Could not read the editor draft.").with_raw(err.to_string())
+    })?;
+    let clean = clean_path_str(&valid.to_string_lossy());
+    Ok(decode_draft(&text, &clean))
+}
+
+/// Clears a file's draft (called after a successful save).
+#[tauri::command]
+pub fn clear_editor_draft(
+    app: AppHandle,
+    db: State<'_, Database>,
+    project_id: String,
+    path: String,
+) -> Result<(), AppError> {
+    let project = resolve_registered_project(&db, &project_id)?;
+    let valid = validate_path_inside_project(Path::new(&project.path), Path::new(&path))?;
+    let draft_path = editor_drafts_dir(&app).join(draft_file_name(&valid));
+    match std::fs::remove_file(&draft_path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(
+            AppError::new("WRITE_FAILED", "Could not clear the editor draft.")
+                .with_raw(err.to_string()),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +669,33 @@ mod tests {
             "symlinked files must be skipped: {names:?}"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn draft_names_are_stable_and_path_specific() {
+        let a = draft_file_name(Path::new(r"C:\proj\Main.swift"));
+        let a2 = draft_file_name(Path::new(r"C:\proj\Main.swift"));
+        let b = draft_file_name(Path::new(r"C:\proj\Other.swift"));
+        assert_eq!(a, a2);
+        assert_ne!(a, b);
+        assert!(a.starts_with("draft-") && a.ends_with(".txt"));
+    }
+
+    #[test]
+    fn draft_encode_decode_roundtrips_and_rejects_mismatch() {
+        let content = "line one\nC:\\proj\\Main.swift\ntrailing\n";
+        let encoded = encode_draft(r"C:\proj\Main.swift", content);
+        assert_eq!(
+            decode_draft(&encoded, r"C:\proj\Main.swift").as_deref(),
+            Some(content)
+        );
+        // A draft recorded for another file must never be applied here.
+        assert_eq!(decode_draft(&encoded, r"C:\proj\Other.swift"), None);
+        assert_eq!(
+            decode_draft("no newline at all", r"C:\proj\Main.swift"),
+            None
+        );
+        assert_eq!(decode_draft("", r"C:\proj\Main.swift"), None);
     }
 
     #[test]
