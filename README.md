@@ -59,7 +59,7 @@
 
 **From the installer (Windows 10/11 64-bit):**
 
-1. Download `WSwift_0.1.0_x64-setup.exe` from the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases).
+1. Download [`WSwift_0.1.0_x64-setup.exe`](https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.1.0_x64-setup.exe) directly, or browse all versions on the [GitHub Releases page](https://github.com/jojin1709/WSwift/releases).
 2. Run it — it installs per-user (no administrator needed), creates a Start Menu shortcut called **WSwift**, and installs the Microsoft Edge WebView2 runtime via Microsoft's bootstrapper if your PC doesn't already have it (needs internet on a clean machine).
 3. The installer is currently **unsigned** (no code-signing certificate yet), so Windows SmartScreen may say “Windows protected your PC” — click **More info → Run anyway** if you downloaded it from the official releases page.
 
@@ -109,7 +109,7 @@ The Setup Wizard downloads two tools inside WSL and executes them, so both are *
 | **Phase 3** | Projects manager, SQLite persistence, debounced file watcher &amp; lazy-loaded Monaco editor | Done |
 | **Phase 4** | Local build &amp; real iPhone install via `xtool` (blocked on `Xcode.xip` / device) | Planned |
 | **Phase 5** | Cloud Mac builds via GitHub Actions (PAT auth, workflow inject, poll, artifact unzip) | Done |
-| **Phase 6** | Command palette, Error Translator panel, polish, packaging &amp; release | Planned |
+| **Phase 6** | Command palette, Error Translator, toasts &amp; run history, Settings/Devices pages, security hardening (6c), release prep: NSIS installer, CI + release workflows (6d) | Done |
 
 ---
 
@@ -117,7 +117,7 @@ The Setup Wizard downloads two tools inside WSL and executes them, so both are *
 
 ```powershell
 # Make sure Cargo is on PATH (e.g. %USERPROFILE%\.cargo\bin)
-npm install
+npm ci
 npm run tauri dev
 ```
 
@@ -129,11 +129,15 @@ cargo fmt --check
 cargo check
 cargo clippy -- -D warnings
 cargo test
+cargo audit   # optional locally (cargo install cargo-audit); CI runs it
 
 cd ..
 npm run build
 npm test
+npm audit
 ```
+
+The same checks run in GitHub Actions on every push/PR (`.github/workflows/ci.yml`, Windows), and pushing a `v*` tag builds the NSIS installer and publishes a GitHub Release (`.github/workflows/release.yml`).
 
 > **System Requirements:** Windows 10 or 11 (64-bit), Node.js, and Rust (`stable-x86_64-pc-windows-msvc`, pinned in `src-tauri/rust-toolchain.toml`).
 
@@ -143,10 +147,11 @@ npm test
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+K` | Open command palette *(planned)* |
+| `Ctrl+K` | Open command palette (↑/↓ + Enter navigation) |
 | `` Ctrl+` `` | Toggle bottom log drawer |
 | `Ctrl+B` | Toggle right status sidebar |
 | `Ctrl+S` | Save current file in Quick Editor |
+| `?` | Show keyboard shortcuts help |
 
 ---
 
@@ -157,7 +162,7 @@ flowchart LR
     UI["React 19 + TS + Tailwind v4<br/>(src/app, src/features, src/hooks)"] --> IPC["Typed IPC Wrapper<br/>(src/lib/tauri.ts)"]
     IPC --> CMD["Tauri v2 Commands<br/>(doctor, process, wsl, project, github)"]
     CMD --> SVC["Rust Services<br/>(runner, watcher, errors, db)"]
-    SVC --> SYS["Allowlisted Tools<br/>(swift, wsl, xtool, git, code, vswhere, usbipd)"]
+    SVC --> SYS["Structured run kinds<br/>(swift, wsl, xtool, git, code, vswhere, usbipd)"]
     CMD --> KEY["Windows Credential Manager<br/>(keyring)"]
 ```
 
