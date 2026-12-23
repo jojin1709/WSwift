@@ -861,7 +861,10 @@ mod tests {
         .unwrap();
 
         let cwd = resolve_project_cwd(&db, "p1").unwrap();
-        assert!(cwd.starts_with(crate::services::paths::clean_path(&base)));
+        // Compare canonical forms: TEMP may be an 8.3 short path (GH
+        // runners) while canonicalize resolves the long form.
+        let expected = crate::services::paths::canonical_clean(&base).unwrap();
+        assert!(cwd.starts_with(&expected), "{cwd:?} not under {expected:?}");
 
         let err = resolve_project_cwd(&db, "no-such-project").unwrap_err();
         assert_eq!(err.code, "PROJECT_NOT_FOUND");
