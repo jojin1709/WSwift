@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import {
   isPermissionGranted,
   requestPermission,
@@ -263,6 +265,48 @@ export function formatAppError(err: unknown, fallbackMessage: string): string {
     parts.push(...err.steps.map((step, idx) => `${idx + 1}. ${step}`));
   }
   return parts.join("\n");
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  version: string;
+  date: string | null;
+}
+
+// The pending update object from the last check (kept so "Install" does
+// not have to call check() twice).
+let pendingUpdate: Update | null = null;
+
+/** Asks the updater endpoint for a newer signed release, if any. */
+export async function checkForUpdates(): Promise<UpdateInfo | null> {
+  const update = await check();
+  pendingUpdate = update ?? null;
+  if (!update) return null;
+  return {
+    currentVersion: update.currentVersion,
+    version: update.version,
+    date: update.date ?? null,
+  };
+}
+
+/** Downloads + installs the update found by the last check, then restarts. */
+export async function installUpdateAndRestart(
+  onProgress?: (downloaded: number, total: number | null) => void
+): Promise<void> {
+  const update = pendingUpdate ?? (await check());
+  if (!update) return;
+  let downloaded = 0;
+  let total: number | null = null;
+  await update.downloadAndInstall((event) => {
+    if (event.event === "Started") {
+      total = event.data.contentLength ?? null;
+    } else if (event.event === "Progress") {
+      downloaded += event.data.chunkLength;
+      onProgress?.(downloaded, total);
+    }
+  });
+  pendingUpdate = null;
+  await relaunch();
 }
 
 export async function openLogsFolder(): Promise<void> {

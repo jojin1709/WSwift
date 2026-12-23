@@ -2,16 +2,23 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Cloud,
+  Download,
   FolderOpen,
   Info,
   KeyRound,
+  Loader2,
   LogOut,
   Monitor,
+  RefreshCw,
   Terminal,
   Type,
 } from "lucide-react";
+import { updateStatusText, type UpdateInfo } from "@/lib/updates";
 import {
+  checkForUpdates,
+  formatAppError,
   getAppInfo,
+  installUpdateAndRestart,
   isAppError,
   openExternalUrl,
   openLogsFolder,
@@ -65,6 +72,12 @@ export function SettingsPage({
   const [panelError, setPanelError] = useState<AppError | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<
+    "idle" | "checking" | "uptodate" | "available" | "error"
+  >("idle");
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   useEffect(() => {
     setDistroDraft(settings.wslDistro ?? "");
@@ -124,6 +137,30 @@ export function SettingsPage({
   const handleBrowseParent = async () => {
     const folder = await pickFolder("Choose default parent folder for new projects");
     if (folder) setParentDraft(folder);
+  };
+
+  const handleCheckUpdates = async () => {
+    setUpdateState("checking");
+    setUpdateError(null);
+    try {
+      const info = await checkForUpdates();
+      setUpdateInfo(info);
+      setUpdateState(info ? "available" : "uptodate");
+    } catch (err) {
+      setUpdateState("error");
+      setUpdateError(formatAppError(err, "Could not check for updates."));
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setInstallingUpdate(true);
+    try {
+      await installUpdateAndRestart();
+    } catch (err) {
+      setInstallingUpdate(false);
+      setUpdateState("error");
+      setUpdateError(formatAppError(err, "Could not install the update."));
+    }
   };
 
   const inputClass =
@@ -391,6 +428,52 @@ export function SettingsPage({
         <p className="text-xs text-[var(--color-text)]">
           Made by <strong>JOJIN JOHN</strong>.
         </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={updateState === "checking" || installingUpdate}
+            onClick={() => void handleCheckUpdates()}
+            className="inline-flex items-center gap-1 rounded-[var(--radius-button)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+          >
+            {updateState === "checking" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Check for updates</span>
+          </button>
+          {updateState === "available" && updateInfo && (
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={() => void handleInstallUpdate()}
+              className="inline-flex items-center gap-1 rounded-[var(--radius-button)] bg-[var(--color-amber)] px-3 py-1.5 text-xs font-semibold text-[#0B0D11] hover:bg-[var(--color-orange)] disabled:opacity-50"
+            >
+              {installingUpdate ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {installingUpdate
+                  ? "Installing…"
+                  : `Install v${updateInfo.version} & restart`}
+              </span>
+            </button>
+          )}
+          {updateState !== "idle" && (
+            <span
+              className={`text-[11px] ${
+                updateState === "error"
+                  ? "text-[var(--color-error)]"
+                  : "text-[var(--color-muted)]"
+              }`}
+            >
+              {updateStatusText(updateState, updateInfo, updateError)}
+            </span>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"

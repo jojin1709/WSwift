@@ -105,6 +105,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // In-app updates: signed updater artifacts published by the
+        // release workflow (see docs/CODE_SIGNING.md for signing).
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .manage(ProcessRunner::new())
         .manage(WslState::default())

@@ -28,9 +28,21 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFBNkFDQzdGMEVEOEI5NzIKUldSeXVkZ09mOHhxcXJicEpkYUN2YXJUeHJvM1hod2VQVHB1Ny9NNzJuSU5xcG8rSDJFcDNFVVQK",
+      "endpoints": [
+        "https://github.com/jojin1709/WSwift/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "publisher": "JOJIN JOHN",
     "category": "DeveloperTool",
     "shortDescription": "Write Swift. Ship iOS & Windows apps. No Mac required.",

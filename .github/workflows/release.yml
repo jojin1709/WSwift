@@ -42,7 +42,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build NSIS installer
+      - name: Build NSIS installer (+ signed updater artifact)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri build -- --target x86_64-pc-windows-msvc
 
       - name: Generate SHA256SUMS.txt
@@ -53,6 +56,26 @@ jobs:
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  $($installer.Name)`n", (New-Object System.Text.ASCIIEncoding))
           Write-Output "SHA256SUMS.txt: $hash  $($installer.Name)"
+
+      - name: Generate latest.json (auto-updater manifest)
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          $repo = "${{ github.repository }}"
+          $installer = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | Select-Object -First 1
+          $sigFile = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sigFile) { throw "Updater signature (.exe.sig) missing - is TAURI_SIGNING_PRIVATE_KEY set? See docs/CODE_SIGNING.md" }
+          $signature = (Get-Content $sigFile.FullName -Raw).Trim()
+          $url = "https://github.com/$repo/releases/download/$tag/$($installer.Name)"
+          $manifest = [ordered]@{
+            version   = $version
+            notes     = "See CHANGELOG.md"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{ "windows-x86_64" = @{ signature = $signature; url = $url } }
+          }
+          [System.IO.File]::WriteAllText("$PWD/latest.json", ($manifest | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+          Write-Output "latest.json -> v$version $url"
 
       - name: Publish GitHub Release with installer asset
         uses: softprops/action-gh-release@v3
@@ -74,3 +97,4 @@ jobs:
           files: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
             SHA256SUMS.txt
+            latest.json
