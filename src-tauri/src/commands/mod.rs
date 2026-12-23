@@ -10,8 +10,9 @@ use tauri::{AppHandle, Manager, State};
 use crate::models::{AppError, AppInfo, AppSettings, TranslatedError};
 use crate::services::db::{
     Database, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_PARENT_DIR, SETTING_DEFAULT_PARENT_DIR,
-    SETTING_EDITOR_FONT_SIZE, SETTING_EDITOR_WORD_WRAP, SETTING_REDUCE_MOTION,
-    SETTING_SETUP_BANNER_DISMISSED, SETTING_WIZARD_COMPLETED, SETTING_WSL_DISTRO, SETTING_WSL_USER,
+    SETTING_EDITOR_FONT_SIZE, SETTING_EDITOR_WORD_WRAP, SETTING_NOTIFY_BUILD_FINISHED,
+    SETTING_REDUCE_MOTION, SETTING_SETUP_BANNER_DISMISSED, SETTING_WIZARD_COMPLETED,
+    SETTING_WSL_DISTRO, SETTING_WSL_USER,
 };
 
 /// Settings keys the Settings page is allowed to write, with validation.
@@ -43,7 +44,8 @@ pub fn validate_setting(key: &str, value: &str) -> Result<String, AppError> {
         SETTING_EDITOR_WORD_WRAP
         | SETTING_REDUCE_MOTION
         | SETTING_WIZARD_COMPLETED
-        | SETTING_SETUP_BANNER_DISMISSED => match trimmed.to_ascii_lowercase().as_str() {
+        | SETTING_SETUP_BANNER_DISMISSED
+        | SETTING_NOTIFY_BUILD_FINISHED => match trimmed.to_ascii_lowercase().as_str() {
             "true" => Ok("true".to_string()),
             "false" => Ok("false".to_string()),
             _ => Err(AppError::new(
@@ -88,6 +90,10 @@ pub fn app_settings_from_db(db: &Database) -> Result<AppSettings, AppError> {
         reduce_motion: parse_bool_setting(get(SETTING_REDUCE_MOTION).as_deref()),
         wizard_completed: parse_bool_setting(get(SETTING_WIZARD_COMPLETED).as_deref()),
         setup_banner_dismissed: parse_bool_setting(get(SETTING_SETUP_BANNER_DISMISSED).as_deref()),
+        // Default on: only an explicit "false" turns notifications off.
+        notify_build_finished: get(SETTING_NOTIFY_BUILD_FINISHED)
+            .map(|v| !v.trim().eq_ignore_ascii_case("false"))
+            .unwrap_or(true),
     })
 }
 

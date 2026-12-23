@@ -61,6 +61,7 @@ export function SettingsPage({
   const [parentDraft, setParentDraft] = useState(settings.defaultParentDir);
   const [wordWrap, setWordWrap] = useState(settings.editorWordWrap);
   const [reduceMotion, setReduceMotion] = useState(settings.reduceMotion);
+  const [notifyBuild, setNotifyBuild] = useState(settings.notifyBuildFinished);
   const [panelError, setPanelError] = useState<AppError | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);
@@ -80,6 +81,9 @@ export function SettingsPage({
   useEffect(() => {
     setReduceMotion(settings.reduceMotion);
   }, [settings.reduceMotion]);
+  useEffect(() => {
+    setNotifyBuild(settings.notifyBuildFinished);
+  }, [settings.notifyBuildFinished]);
 
   useEffect(() => {
     let active = true;
@@ -358,6 +362,20 @@ export function SettingsPage({
         <p className="text-[11px] text-[var(--color-muted)]">
           Your OS “reduce motion” preference is always respected too.
         </p>
+        <label className="flex items-center gap-2 text-xs text-[var(--color-text)]">
+          <input
+            type="checkbox"
+            checked={notifyBuild}
+            onChange={(e) => {
+              setNotifyBuild(e.target.checked);
+              void runSave("Notifications", () =>
+                onSaveSetting("notify_build_finished", String(e.target.checked))
+              );
+            }}
+            className="h-3.5 w-3.5 accent-[#F59E0B]"
+          />
+          <span>Windows notification when a build finishes (only while WSwift is not focused)</span>
+        </label>
       </section>
 
       {/* About */}

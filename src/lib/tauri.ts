@@ -3,6 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { isAllowedExternalUrl } from "./urlAllowlist";
@@ -33,6 +38,7 @@ export interface AppSettings {
   reduceMotion: boolean;
   wizardCompleted: boolean;
   setupBannerDismissed: boolean;
+  notifyBuildFinished: boolean;
 }
 
 export interface AppInfo {
@@ -500,6 +506,25 @@ export async function pickXcodeXip(): Promise<string | null> {
     filters: [{ name: "Xcode Archive", extensions: ["xip"] }],
   });
   return typeof selected === "string" ? selected : null;
+}
+
+/** Whether the WSwift window currently has OS focus. */
+export async function isWindowFocused(): Promise<boolean> {
+  return getCurrentWindow().isFocused();
+}
+
+/** Sends a Windows notification (asks for permission once if needed). */
+export async function sendBuildNotification(
+  title: string,
+  body: string
+): Promise<void> {
+  let granted = await isPermissionGranted();
+  if (!granted) {
+    granted = (await requestPermission()) === "granted";
+  }
+  if (granted) {
+    sendNotification({ title, body });
+  }
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

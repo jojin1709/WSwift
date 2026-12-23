@@ -16,6 +16,11 @@ import type { PaletteCommand } from "@/features/palette/paletteFilter";
 import { Toasts, type ToastItem } from "@/components/Toasts";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { shouldShowSetupBanner } from "@/lib/setupBanner";
+import {
+  buildNotificationText,
+  shouldNotifyBuildFinished,
+  type BuildOutcome,
+} from "@/lib/buildNotification";
 import { useShortcuts } from "@/hooks/useShortcuts";
 import { useRun } from "@/hooks/useRun";
 import {
@@ -37,6 +42,7 @@ import {
   getTargetWslUser,
   injectWorkflowAndPush,
   isAppError,
+  isWindowFocused,
   linkProjectRepo,
   listProjects,
   listRunHistory,
@@ -52,6 +58,7 @@ import {
   runAllChecks,
   runSingleCheck,
   saveGithubToken,
+  sendBuildNotification,
   setActiveProject,
   setAppSetting,
   setTargetWslDistro,
@@ -139,6 +146,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   reduceMotion: false,
   wizardCompleted: false,
   setupBannerDismissed: false,
+  notifyBuildFinished: true,
 };
 
 export function App() {
@@ -370,6 +378,49 @@ export function App() {
     },
     [runs, appendLogRun, setActiveRunId]
   );
+
+  const notifyIfUnfocused = useCallback(
+    async (outcome: BuildOutcome, detail: string) => {
+      try {
+        const focused = await isWindowFocused();
+        if (
+          !shouldNotifyBuildFinished({
+            enabled: appSettings.notifyBuildFinished,
+            windowFocused: focused,
+            outcome,
+          })
+        ) {
+          return;
+        }
+        const { title, body } = buildNotificationText(outcome, detail);
+        await sendBuildNotification(title, body);
+      } catch {
+        // Notifications are best-effort (unavailable outside Tauri runtime).
+      }
+    },
+    [appSettings.notifyBuildFinished]
+  );
+
+  // Local (streamed) runs: notify when a run transitions out of running.
+  const prevRunStatusRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    for (const run of runs) {
+      const prev = prevRunStatusRef.current.get(run.runId);
+      if (prev === "running" && run.status !== "running") {
+        const outcome: BuildOutcome =
+          run.status === "cancelled"
+            ? "cancelled"
+            : run.exitCode === 0
+              ? "success"
+              : "failed";
+        void notifyIfUnfocused(
+          outcome,
+          `${run.label}${run.exitCode !== null ? ` (exit ${run.exitCode})` : ""}`
+        );
+      }
+      prevRunStatusRef.current.set(run.runId, run.status);
+    }
+  }, [runs, notifyIfUnfocused]);
 
   const handleRecheckAll = useCallback(async () => {
     setIsCheckingAll(true);
@@ -698,6 +749,10 @@ export function App() {
           setCloudStatusMsg(
             "Cloud build cancelled. Stopped watching this run locally; check GitHub for its final state."
           );
+          void notifyIfUnfocused(
+            "cancelled",
+            "Stopped watching this run. Check GitHub for its final state."
+          );
           pushToast({
             kind: "info",
             title: "Build cancelled",
@@ -742,6 +797,10 @@ export function App() {
               }),
             }).catch(() => {});
             setCloudStatusMsg("Unsigned IPA ready in build/ folder.");
+            void notifyIfUnfocused(
+              "success",
+              `Unsigned IPA ready in ${downloaded.outputDir}`
+            );
             pushToast({
               kind: "success",
               title: "Build succeeded",
@@ -776,6 +835,7 @@ export function App() {
               historyStatus: "failed",
               exitCode: null,
             });
+            void notifyIfUnfocused("failed", failedMsg);
             pushToast({ kind: "error", title: "Build failed", message: failedMsg });
             setLogsOpen(true);
           }
@@ -816,6 +876,7 @@ export function App() {
         historyStatus: "failed",
         exitCode: null,
       });
+      void notifyIfUnfocused("failed", detail.split("\n")[0] ?? detail);
       pushToast({ kind: "error", title: "Build failed", message: detail });
       setLogsOpen(true);
     } finally {

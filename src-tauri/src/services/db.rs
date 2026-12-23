@@ -20,6 +20,7 @@ pub const SETTING_EDITOR_WORD_WRAP: &str = "editor_word_wrap";
 pub const SETTING_REDUCE_MOTION: &str = "reduce_motion";
 pub const SETTING_WIZARD_COMPLETED: &str = "wizard_completed";
 pub const SETTING_SETUP_BANNER_DISMISSED: &str = "setup_banner_dismissed";
+pub const SETTING_NOTIFY_BUILD_FINISHED: &str = "notify_build_finished";
 
 pub const DEFAULT_PARENT_DIR: &str = r"C:\wswift-projects";
 pub const DEFAULT_EDITOR_FONT_SIZE: i64 = 13;

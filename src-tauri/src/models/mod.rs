@@ -56,6 +56,9 @@ pub struct AppSettings {
     pub reduce_motion: bool,
     pub wizard_completed: bool,
     pub setup_banner_dismissed: bool,
+    /// Windows notification when a build finishes while the window is
+    /// not focused (defaults to on when never set).
+    pub notify_build_finished: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
