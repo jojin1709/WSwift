@@ -16,7 +16,7 @@ use std::time::Duration;
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Manager, State};
 use tokio::process::Command;
 
 use crate::models::{
@@ -284,6 +284,7 @@ pub fn redact_secrets(text: &str, token: Option<&str>, askpass_path: Option<&Pat
 /// Builds the error for a failed git invocation: the message names the exact
 /// command and its exit code, and `raw` carries the real stdout/stderr
 /// (redacted) so the Cloud page and log drawer can show what git said.
+#[allow(clippy::too_many_arguments)] // cohesive git-failure context, one call shape
 pub fn format_git_error(
     cwd: &Path,
     args: &[&str],
@@ -292,11 +293,17 @@ pub fn format_git_error(
     stderr: &str,
     token: Option<&str>,
     askpass_path: Option<&Path>,
+    hooks_disabled: bool,
 ) -> AppError {
     let clean_cwd = crate::services::paths::clean_path_str(&cwd.to_string_lossy());
     let display_args = args.join(" ");
+    let hooks_prefix = if hooks_disabled {
+        "-c core.hooksPath=NUL "
+    } else {
+        ""
+    };
     let command = redact_secrets(
-        &format!("git -C {clean_cwd} {display_args}"),
+        &format!("git -C {clean_cwd} {hooks_prefix}{display_args}"),
         token,
         askpass_path,
     );
@@ -384,11 +391,16 @@ pub fn parse_ls_remote_ref(output: &str, refname: &str) -> Option<String> {
 /// `main` already has commits that are not ancestors of local `HEAD`
 /// (e.g. a repo created with a README/template). A missing branch, an
 /// up-to-date branch, or a fast-forward all pass.
-async fn ensure_remote_main_pushable(root: &Path, token: &str) -> Result<(), AppError> {
-    let ls_remote = run_git(
+async fn ensure_remote_main_pushable(
+    root: &Path,
+    token: &str,
+    askpass_dir: &Path,
+) -> Result<(), AppError> {
+    let ls_remote = run_git_with_dir(
         root,
         &["ls-remote", "origin", "refs/heads/main"],
         Some(token),
+        askpass_dir,
     )
     .await?;
     let Some(remote_sha) = parse_ls_remote_ref(&ls_remote, "refs/heads/main") else {
@@ -423,18 +435,120 @@ async fn ensure_remote_main_pushable(root: &Path, token: &str) -> Result<(), App
     }
 }
 
+/// Deletes the askpass script when dropped — the “finally” cleanup for
+/// every success, failure, and early-return path in `run_git`.
+pub struct AskpassGuard {
+    path: PathBuf,
+}
+
+impl AskpassGuard {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for AskpassGuard {
+    fn drop(&mut self) {
+        // Clear the readonly flag first or Windows refuses the delete.
+        // (Windows-only: on Unix we restore just the owner-write bit.)
+        #[cfg(windows)]
+        if let Ok(meta) = std::fs::metadata(&self.path) {
+            let mut perms = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(&self.path, perms);
+        }
+        #[cfg(unix)]
+        if let Ok(meta) = std::fs::metadata(&self.path) {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = std::fs::Permissions::from_mode(meta.permissions().mode() | 0o200);
+            let _ = std::fs::set_permissions(&self.path, perms);
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Creates the askpass script under the app-private `askpass_dir` with a
+/// fresh UUID name via `create_new` (never follows a pre-planted file),
+/// then marks it read-only. The token itself is never written to disk —
+/// the script only echoes the `WSWIFT_GIT_TOKEN` env var, which is set
+/// solely on this one git child process.
+pub fn create_askpass_script(askpass_dir: &Path) -> Result<AskpassGuard, AppError> {
+    std::fs::create_dir_all(askpass_dir).map_err(|err| {
+        AppError::new(
+            "GIT_ASKPASS_FAILED",
+            "Could not create the private askpass folder.",
+        )
+        .with_raw(err.to_string())
+    })?;
+    for _ in 0..8 {
+        let script_path = askpass_dir.join(format!("wswift_askpass_{}.cmd", uuid::Uuid::new_v4()));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&script_path)
+        {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(AppError::new(
+                    "GIT_ASKPASS_FAILED",
+                    "Could not create temporary git askpass helper.",
+                )
+                .with_raw(err.to_string()));
+            }
+        };
+        use std::io::Write;
+        if let Err(err) = file.write_all(b"@echo off\r\necho %WSWIFT_GIT_TOKEN%\r\n") {
+            let _ = std::fs::remove_file(&script_path);
+            return Err(AppError::new(
+                "GIT_ASKPASS_FAILED",
+                "Could not create temporary git askpass helper.",
+            )
+            .with_raw(err.to_string()));
+        }
+        drop(file);
+        // Best-effort hardening: read-only so a same-user process cannot
+        // silently swap the script between creation and git's exec.
+        if let Ok(meta) = std::fs::metadata(&script_path) {
+            let mut perms = meta.permissions();
+            perms.set_readonly(true);
+            let _ = std::fs::set_permissions(&script_path, perms);
+        }
+        return Ok(AskpassGuard { path: script_path });
+    }
+    Err(AppError::new(
+        "GIT_ASKPASS_FAILED",
+        "Could not create a unique git askpass helper.",
+    ))
+}
+
 async fn run_git(
     cwd: &Path,
     args: &[&str],
     askpass_token: Option<&str>,
 ) -> Result<String, AppError> {
+    run_git_with_dir(cwd, args, askpass_token, Path::new("")).await
+}
+
+async fn run_git_with_dir(
+    cwd: &Path,
+    args: &[&str],
+    askpass_token: Option<&str>,
+    askpass_dir: &Path,
+) -> Result<String, AppError> {
     // Every git call goes through `git -C <path>` with a verbatim-cleaned
     // path; never rely on the child process working directory.
+    // Credentialed calls also disable repo hooks, so a hooks script in a
+    // cloned project never runs with the token in its environment.
+    let hooks_disabled = askpass_token.is_some();
     let clean_cwd = crate::services::paths::clean_path(cwd);
     let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(&clean_cwd)
-        .args(args)
+    cmd.arg("-C").arg(&clean_cwd);
+    if hooks_disabled {
+        cmd.arg("-c").arg("core.hooksPath=NUL");
+    }
+    cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
@@ -442,34 +556,21 @@ async fn run_git(
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let mut temp_askpass: Option<PathBuf> = None;
+    let mut askpass_guard: Option<AskpassGuard> = None;
+    let mut askpass_path: Option<PathBuf> = None;
     if let Some(token) = askpass_token {
-        let script_path = crate::services::paths::clean_path(
-            &std::env::temp_dir().join(format!("wswift_askpass_{}.cmd", uuid::Uuid::new_v4())),
-        );
-        // Pass token via env var so it is never written into the script or CLI args.
-        std::fs::write(&script_path, "@echo off\r\necho %WSWIFT_GIT_TOKEN%\r\n").map_err(
-            |err| {
-                AppError::new(
-                    "GIT_ASKPASS_FAILED",
-                    "Could not create temporary git askpass helper.",
-                )
-                .with_raw(err.to_string())
-            },
-        )?;
-
-        cmd.env("GIT_ASKPASS", &script_path);
+        let guard = create_askpass_script(askpass_dir)?;
+        cmd.env("GIT_ASKPASS", guard.path());
         cmd.env("GIT_TERMINAL_PROMPT", "0");
+        // One-shot: set only on this git child process, never globally.
         cmd.env("WSWIFT_GIT_TOKEN", token);
-        temp_askpass = Some(script_path);
+        askpass_path = Some(guard.path().to_path_buf());
+        askpass_guard = Some(guard);
     }
 
     let output = match cmd.output().await {
         Ok(output) => output,
         Err(err) => {
-            if let Some(ref path) = temp_askpass {
-                let _ = std::fs::remove_file(path);
-            }
             return Err(format_git_error(
                 &clean_cwd,
                 args,
@@ -477,14 +578,11 @@ async fn run_git(
                 "",
                 &format!("Could not run git (make sure git is installed): {err}"),
                 askpass_token,
-                temp_askpass.as_deref(),
+                askpass_path.as_deref(),
+                hooks_disabled,
             ));
         }
     };
-
-    if let Some(ref path) = temp_askpass {
-        let _ = std::fs::remove_file(path);
-    }
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -496,15 +594,14 @@ async fn run_git(
             &stdout,
             &stderr,
             askpass_token,
-            temp_askpass.as_deref(),
+            askpass_path.as_deref(),
+            hooks_disabled,
         ));
     }
 
-    Ok(redact_secrets(
-        &stdout,
-        askpass_token,
-        temp_askpass.as_deref(),
-    ))
+    let redacted = redact_secrets(&stdout, askpass_token, askpass_path.as_deref());
+    drop(askpass_guard);
+    Ok(redacted)
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +730,7 @@ pub async fn create_github_repo(
 
 #[tauri::command]
 pub async fn inject_workflow_and_push(
+    app: tauri::AppHandle,
     db: State<'_, Database>,
     project_id: String,
 ) -> Result<String, AppError> {
@@ -730,10 +828,23 @@ pub async fn inject_workflow_and_push(
         .filter(|s| !s.is_empty() && s != "HEAD")
         .unwrap_or_else(|| "main".to_string());
 
-    // Never force-push over remote commits that aren't in this project.
-    ensure_remote_main_pushable(&root, &token).await?;
+    // Askpass scripts live in the app-private data dir, not shared %TEMP%.
+    let askpass_dir = app
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("askpass"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("wswift-askpass"));
 
-    run_git(&root, &["push", "-u", "origin", &branch], Some(&token)).await?;
+    // Never force-push over remote commits that aren't in this project.
+    ensure_remote_main_pushable(&root, &token, &askpass_dir).await?;
+
+    run_git_with_dir(
+        &root,
+        &["push", "-u", "origin", &branch],
+        Some(&token),
+        &askpass_dir,
+    )
+    .await?;
 
     Ok(branch)
 }
@@ -1455,6 +1566,29 @@ mod tests {
     }
 
     #[test]
+    fn askpass_script_is_private_create_new_and_deleted_on_drop() {
+        let dir =
+            std::env::temp_dir().join(format!("wswift_askpass_test_{}", uuid::Uuid::new_v4()));
+        let guard = create_askpass_script(&dir).unwrap();
+        let path = guard.path().to_path_buf();
+        assert!(
+            path.starts_with(&dir),
+            "script must live in the private dir"
+        );
+        assert!(path.exists());
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("%WSWIFT_GIT_TOKEN%"));
+        assert!(
+            !content.contains("ghp_"),
+            "token must never be written to disk"
+        );
+
+        drop(guard);
+        assert!(!path.exists(), "guard drop must delete the script");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn git_error_names_command_exit_code_and_real_stderr() {
         let token = "ghp_supersecret123";
         let askpass = Path::new(r"C:\Temp\wswift_askpass_xyz.cmd");
@@ -1469,8 +1603,14 @@ mod tests {
             ),
             Some(token),
             Some(askpass),
+            true,
         );
         assert_eq!(err.code, "GIT_FAILED");
+        assert!(
+            err.message.contains("core.hooksPath=NUL"),
+            "credentialed calls must disable hooks: {}",
+            err.message
+        );
         assert!(err.message.contains("push"), "message: {}", err.message);
         assert!(err.message.contains("128"), "message: {}", err.message);
         assert!(err.message.contains("-C"), "message: {}", err.message);
