@@ -26,11 +26,11 @@ serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
 dashmap = "6"
 dunce = "1"
-base64 = "0.22"
+base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 keyring = { version = "3", features = ["windows-native"] }
-rusqlite = { version = "0.41", features = ["bundled"] }
-notify = "7"
+rusqlite = { version = "0.44", features = ["bundled"] }
+notify = "9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 crypto_box = "0.9.1"
