@@ -25,6 +25,24 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return false;
 }
 
+/**
+ * True when the updater fetch failed because no update manifest exists
+ * at the endpoint yet (HTTP 404 from `latest.json`) — i.e. no signed
+ * release has been published, rather than a network problem. Callers
+ * treat this as "up to date" instead of surfacing a scary error.
+ */
+export function isMissingUpdateManifest(error: unknown): boolean {
+  const message =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : error && typeof error === "object" && "message" in error
+          ? String((error as { message: unknown }).message ?? "")
+          : "";
+  return /(?:^|\D)404(?:\D|$)/.test(message) || /not found/i.test(message);
+}
+
 /** One-line status for Settings → About. */
 export function updateStatusText(
   state: "idle" | "checking" | "uptodate" | "available" | "error",

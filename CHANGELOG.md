@@ -4,6 +4,38 @@ All notable changes to WSwift are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). WSwift is
 **open source (AGPL-3.0)** — see `LICENSE`.
 
+## [0.4.0] — 2026-12-25
+
+Auto-updates actually work now, plus cloud signing and GitHub sign-in.
+
+### Added
+
+- **Auto-updater**: signed `latest.json` is published with every release, so
+  Settings → About → **Check for updates** finds and installs new versions
+  in-app, then restarts. A missing manifest (no signed
+  release yet) is reported as "up to date" instead of an error.
+- **GitHub device-flow sign-in**: sign in from the Cloud page with a one-time
+  code (OAuth App client ID configured in Settings); the token still lives
+  only in Windows Credential Manager.
+- **Cloud signing secrets**: optionally upload an Apple `.p12` certificate +
+  password and a provisioning profile to the repo's GitHub Actions secrets
+  (sealed-box encrypted) so cloud builds can produce signed IPAs.
+- **Build on Windows** button next to Run on Windows (Swift for Windows).
+- In-editor create / rename / delete for project files.
+
+### Changed
+
+- Frontend toolchain refreshed: Vite 8, `@vitejs/plugin-react` 6,
+  TypeScript 7, lucide-react 1.96; Rust deps refreshed (notify 9,
+  rusqlite 0.44, base64 0.23). `npm audit` is clean (0 vulnerabilities).
+- Website: WSwift-branded Pool header hero with links to the latest release.
+
+### Fixed
+
+- "Check for updates" no longer shows an error when no signed update
+  manifest exists yet.
+- Vite config no longer uses the deprecated `__dirname`.
+
 ## [0.3.0] — 2026-12-23
 
 Cloud Preview: see your app's UI without a Mac, from a GitHub macOS runner.

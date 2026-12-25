@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isNewerVersion, updateStatusText, type UpdateInfo } from "./updates";
+import {
+  isMissingUpdateManifest,
+  isNewerVersion,
+  updateStatusText,
+  type UpdateInfo,
+} from "./updates";
 
 describe("isNewerVersion", () => {
   it("compares numeric dotted versions", () => {
@@ -9,6 +14,21 @@ describe("isNewerVersion", () => {
     expect(isNewerVersion("0.3.0", "0.3.0")).toBe(false);
     expect(isNewerVersion("0.2.9", "0.3.0")).toBe(false);
     expect(isNewerVersion("v0.4.0", "0.3.0")).toBe(true);
+  });
+});
+
+describe("isMissingUpdateManifest", () => {
+  it("recognizes a 404 latest.json fetch failure", () => {
+    expect(isMissingUpdateManifest("failed to fetch latest.json: 404 Not Found")).toBe(true);
+    expect(isMissingUpdateManifest(new Error("HTTP status 404"))).toBe(true);
+    expect(isMissingUpdateManifest({ message: "release not found" })).toBe(true);
+  });
+
+  it("does not swallow real network or signing errors", () => {
+    expect(isMissingUpdateManifest("error sending request: dns failure")).toBe(false);
+    expect(isMissingUpdateManifest(new Error("signature verification failed"))).toBe(false);
+    expect(isMissingUpdateManifest(null)).toBe(false);
+    expect(isMissingUpdateManifest(1404)).toBe(false);
   });
 });
 

@@ -299,7 +299,7 @@ const MARKUP = String.raw`
       <text x="60" y="66" text-anchor="middle">WSWIFT</text>
     </svg>
   </a>
-  <a href="https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.3.0_x64-setup.exe" class="pass" data-cursor="get">Download <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5.5 4H12v6.5"/></svg></a>
+  <a href="https://github.com/jojin1709/WSwift/releases/latest/download/WSwift_0.4.0_x64-setup.exe" class="pass" data-cursor="get">Download <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M5.5 4H12v6.5"/></svg></a>
 </header>
 <main id="ploufRoot">
   <section class="hero" id="top" aria-label="WSwift header">

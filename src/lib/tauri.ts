@@ -13,6 +13,7 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { isAllowedExternalUrl } from "./urlAllowlist";
+import { isMissingUpdateManifest } from "./updates";
 
 export { isAllowedExternalUrl };
 
@@ -288,7 +289,18 @@ let pendingUpdate: Update | null = null;
 
 /** Asks the updater endpoint for a newer signed release, if any. */
 export async function checkForUpdates(): Promise<UpdateInfo | null> {
-  const update = await check();
+  let update: Update | null;
+  try {
+    update = await check();
+  } catch (err) {
+    // No signed release published yet (latest.json 404): report
+    // "up to date" instead of an error. Real failures still throw.
+    if (isMissingUpdateManifest(err)) {
+      pendingUpdate = null;
+      return null;
+    }
+    throw err;
+  }
   pendingUpdate = update ?? null;
   if (!update) return null;
   return {
